@@ -1,0 +1,2434 @@
+---
+title: "24.06.02_Evaluación Mod 4_2024"
+author: "Cristóbal León-Salas"
+date: "2024-06-02"
+output:
+    html_document:
+    theme: yeti
+    highlight: tango
+    fig_width: 7
+    fig_height: 6
+    fig_caption: true
+    code_folding: show 
+    number_sections: true
+    toc: true
+    toc_float:
+      collapsed: false 
+      smooth_scroll: false
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+options(warn = -1) #Para eliminar los mensajes Warnings del KML generado
+
+```
+
+<h1 style="font-size:25px;"><b> 0.0. CARGA DE LIBRERIAS</b></h1>
+
+```{r 0.0. Carga de librerias}
+
+#Se cargan todas las librerias que van a ser usadas durante el ejercicio:
+
+suppressPackageStartupMessages({
+    library(MASS)
+    library(ggplot2)
+    library(rattle)
+    library(dplyr)
+    library(tidyverse)
+    library(gridExtra)
+    library(kableExtra)
+    library(data.table)
+    library(inspectdf)
+    library(MASS)
+    library(h2o)
+    library(forcats)
+    library(graphics)
+    library(factoextra)
+    library(psych)
+    library(arules)
+    library(mice)
+    library(corrplot)
+    library(tidyr)
+    library(purrr)
+    library(ggpubr) 
+    library(ggeasy)
+    library(Rtsne)
+    library(umap)
+    library(tibble)
+    library(CCA)
+   
+})
+
+```
+
+<h1 style="font-size:25px;"><b> 0.1. Función Histogramas </b></h1>
+
+```{r 0.1. Función Histogramas}
+
+histogram_plot <- function(data, var, bins=50){
+  
+  var <- as.symbol(var)
+  data_na_omit <- data %>% select(!!var) %>% filter(!is.na(!!var))
+  Diff = max(data_na_omit[[var]]) - min (data_na_omit[[var]])
+  media = mean (data_na_omit[[var]])
+  mediana = median (data_na_omit[[var]])
+  
+  g <- ggplot(data_na_omit, aes(x = !!var)) +
+    geom_histogram(bins = bins, fill = "lightblue") +
+    geom_vline(xintercept = media, linetype = "dashed", color = "red", size = 1) +
+    geom_vline(xintercept = mediana, linetype = "dashed", color = "purple", size = 1) +
+    theme(legend.position = "topright") +
+    annotate("text", x = media + Diff/5, y = 30, label = paste("Media =", round(media, 1)), color = "red") +
+    annotate("text", x = media + Diff/5, y = 10, label = paste("Mediana =", round(mediana, 1)), color = "purple") +
+   ylab("Frecuencia")
+}
+
+
+```
+
+<h1 style="font-size:25px;"><b> 0.2. Función Boxplots </b></h1>
+
+```{r 0.2. Función Boxplots}
+
+boxplot_plot <- function(data, var){
+  var <- as.symbol(var)
+  
+  data_na_omit <- data %>% select(!!var) %>% filter(!is.na(!!var))
+
+  ggplot(data_na_omit, aes(y=!!var)) + geom_boxplot()}
+
+boxplot_var_target_plot <- function(data, var, target_var = "zona"){
+  var <- as.symbol(var)
+  target_var <- as.symbol(target_var)
+  
+  data_na_omit <- data %>% select(!!var, !!target_var) %>% filter(!is.na(!!var))
+
+  ggplot(data_na_omit, aes(y=!!var, x=!!target_var, col=!!target_var)) + geom_boxplot()}
+
+```
+
+<h1 style="font-size:25px;"><b> 0.3. Función número outliers </b></h1>
+
+```{r 0.3. Función número outliers}
+
+  outliers <- function(data, var){
+  
+  # Identificar outliers
+   
+  var <- as.symbol(var)
+   
+  num_outliers <- length(boxplot.stats(data[[var]])$out)
+ 
+  
+  return(num_outliers)
+}
+```
+
+<h1 style="font-size:25px;"><b> 0.4. Función gráfico de dispersión </b></h1>
+
+```{r 0.4. Función gráfico de dispersión}
+
+
+dispersion_plot <- function(data_1, data_2, var, cutoffs_LD1, cutoffs_LD2) {
+  
+  g <- ggplot(data_1, aes_string(x = "LD1", y = "LD2", color = paste("data_2$", var, sep = ""))) +
+    geom_point() +
+    scale_color_gradient(low = "blue", high = "red") + 
+     theme(legend.position.inside = c(2, 3)) +
+    guides(color = guide_colorbar(title = var))
+  for (cutoff in cutoffs_LD1) {
+    g <- g + geom_vline(xintercept = cutoff, linetype = "dashed", color = "black", size = 1.2)
+  }
+  
+  for (cutoff in cutoffs_LD2) {
+    g <- g + geom_hline(yintercept = cutoff, linetype = "dashed", color = "black", size = 1.2)
+    
+  }
+     g <- g + annotate("text", x = -4, y = -2.5, 
+                    label = "Líneas verticales: Puntos de corte en LD1\nLíneas horizontales: Puntos de corte en LD2",
+                    hjust = 0, vjust = 1, size = 2.5, color = "black")
+       g <- g + annotate("text", x = -4, y = 3, 
+                    label = var,
+                    hjust = 0, vjust = 1, size = 8.5, color = "darkgreen")
+ 
+    print(g)
+}
+
+
+```
+
+<h1 style="font-size:25px;"><b> 0.5. Función gráfico de dispersión - Variable categórica </b></h1>
+
+```{r 0.5. Función gráfico de dispersión - Variable categórica}
+
+
+dispersion_plot_factor <- function(data_1, data_2, var, cutoffs_LD1, cutoffs_LD2) {
+
+  g <- ggplot(data_1, aes(x = LD1, y = LD2, color = data_2[[var]])) +
+    geom_point() +
+    scale_color_brewer(palette = "Set1", name = "Leyenda") +
+    theme(legend.position.inside = c(2, 3))
+
+  for (cutoff in cutoffs_LD1) {
+    g <- g + geom_vline(xintercept = cutoff, linetype = "dashed", color = "black", size = 1.2)
+  }
+  
+  for (cutoff in cutoffs_LD2) {
+    g <- g + geom_hline(yintercept = cutoff, linetype = "dashed", color = "black", size = 1.2)
+  }
+  
+   g <- g + annotate("text", x = -4, y = -2.5, 
+                    label = "Líneas verticales: Puntos de corte en LD1\nLíneas horizontales: Puntos de corte en LD2",
+                    hjust = 0, vjust = 1, size = 2.5, color = "black")
+    g <- g + annotate("text", x = -4, y = 3, 
+                    label = var,
+                    hjust = 0, vjust = 1, size = 8.5, color = "darkgreen")
+  
+  print(g)
+}
+
+
+
+```
+
+<h1 style="font-size:25px;"><b> 0.6. Función Distribución variables categóricas </b></h1>
+
+```{r 0.6. Función Distribución variables categóricas}
+
+distr_var_cat <- function(data) {
+  var_cat_comp <- inspect_cat(data)
+  show_plot(var_cat_comp)
+}
+
+```
+
+<h1 style="font-size:25px;"><b> 0.7. Función correlaciones variables numéricas </b></h1>
+
+```{r 0.7. Función correlaciones variables numéricas}
+
+analyze_correlation <- function(data) {
+  data_cor <- inspect_cor(data)
+  data_cor <- data_cor %>% 
+    dplyr::filter(abs(corr) >= 0.5 | corr <= -0.5) %>% 
+    as_tibble()
+  show_plot(data_cor)
+}
+
+```
+
+<h1 style="font-size:25px;"><b> 0.8. Funcion eliminación instancias duplicadas </b></h1>
+
+```{r 0.8. Funcion eliminación instancias duplicadas}
+
+eliminar_duplicados <- function(df) {
+  df %<>% 
+    distinct() %>%
+    as.data.table()
+  return(df)
+}
+
+```
+
+<h1 style="font-size:25px;"><b> 0.9. Funcion distinguir niveles </b></h1>
+
+```{r 0.9. Funcion distinguir niveles}
+
+distinct_function_count <- function(data, var){
+  
+  var <- as.symbol(var)
+  counts_values_var <- data %>% group_by(!!var) %>% count %>% arrange(desc(n))
+  
+  total <- sum(counts_values_var$n)
+  counts_values_var <- counts_values_var %>% mutate(percentage = round(n / total * 100, 3))
+  
+  return(counts_values_var)
+}
+
+```
+
+<h1 style="font-size:25px;"><b> 0.10. Funcion eliminación outliers </b></h1>
+
+```{r 0.10. Funcion eliminación outliers}
+
+
+outliers_univariantes <- function(data, var){
+
+   
+  var <- as.symbol(var)
+   
+  outliers <- boxplot.stats(data[[var]])$out
+ 
+  
+  return(data %>% filter(!(!!var %in% outliers)))
+}
+
+
+```
+
+<h1 style="font-size:25px;"><b> 0.11. Funcion observaciones outliers </b></h1>
+
+```{r 0.11. Funcion observaciones outliers}
+
+W_outliers_univariantes <- function(data, var){
+   
+  var <- as.symbol(var)
+   
+  outliers <- boxplot.stats(data[[var]])$out
+ 
+  return(data %>% filter(!!var %in% outliers))
+}
+
+```
+
+<h1 style="font-size:25px;"><b> 0.12. Funcion Calculo Frecuencias </b></h1>
+
+```{r 0.12. Funcion Calculo Frecuencias}
+
+calcular_frecuencias <- function(df, var_filas, var_columnas) {
+  df %>%
+    count(across(all_of(var_filas)), across(all_of(var_columnas))) %>%
+    pivot_wider(names_from = var_columnas, values_from = n, values_fill = 0)
+}
+
+```
+
+<h1 style="font-size:25px;"><b> 0.13. Función resaltar valores para matriz correlaciones </b></h1>
+
+```{r 0.13. Función resaltar valores para matriz correlaciones}
+
+highlight_vals <- function(x) {
+  ifelse(abs(x) > 0.8, "yes", "no")
+}
+
+```
+
+
+<h1 style="font-size:30px;"><b> EJERCICIO 1 </b></h1>
+
+<h1 style="font-size:25px;"><b> 1.a. CARGA DE DATOS WINE </b></h1>
+
+```{r 1.a. CARGA DE DATOS WINE}
+
+#Se carga la base de datos WINE:
+
+data(wine)
+data_FDL = wine
+head (data_FDL)
+
+```
+<h1 style="font-size:25px;"><b> 1.b.1. DESCRIPCIÓN BASE DE DATOS </b></h1>
+
+```{r 1.b.1. DESCRIPCIÓN BASE DE DATOS}
+
+#Se empieza analizando las distintas variables que contiene la base de datos por medio de las funciones: "str", "summary" y "typeof"
+
+str (data_FDL)
+
+#Se observa que la base de datos se compone de 178 observaciones y 14 variables. Las variable se resumen a continuación:
+
+# - Type: Definida en la base de datos como un factor. Describe los distintos tipos de vino. 3 clases (1, 2 y 3).
+
+# - Alcohol: Definida en la base de datos como una variable numérica continua. Describe los distintos grados de alcohol de los distintos vinos.
+
+# - Malic: Definida en la base de datos como una variable numérica continua. Describe ácido málico. En relación con el vino, el ácido málico es un ácido presente en las uvas que influye en la acidez del vino, y durante la fermentación maloláctica, se convierte en ácido láctico, suavizando el sabor del vino y dándole una textura más redonda. Se mide en gramos por litro (g/L). LOS VINOS JÓVENES y no fermentados malolácticamente pueden contener ENTRE 1 Y 5 g/L DE ÁCIDO MÁLICO. DESPUÉS DE LA FERMENTACIÓN MALOLÁCTICA, los niveles de ácido málico generalmente se reducen A MENOS DE 0.1 g/L. Sin embargo esto no quiere decir que los VINOS AÑEJOS tengan un valor de ácido málico POR DEBAJO DE 0.1 g/L, puesto que es posible que LOS VINOS AÑEJOS NO HAYAN COMPLETADO TODA LA FERMENTACIÓN MALOLÁCTICA. Supongamos entonces, que los VINOS AÑEJOS tendrán una valor de ácido málico POR DEBAJO DE 1 g/L.
+
+# - Ash: Definida en la base de datos como una variable numérica continua. "Ash", en el contexto de vinos, se refiere al residuo mineral que queda tras la combustión del vino, proporcionando información sobre su composición mineral. Se mide en gramos por litro (g/L). Los valores típicos suelen estar en el rango de 1 a 5 g/L. NIVEL BAJO: < 2 g/L, NIVEL MEDIO: 2 - 4 g/L, NIVEL ALTO: > 4 g/L.
+
+# - Alcalinity: Definida en la base de datos como una variable numérica continua. Describe la Alcalinidad del Ash.La “Alcalinidad del Ash” se refiere a la cantidad de ácido necesario para neutralizar los componentes básicos (alcalinos) presentes en el Ash (residuo mineral) que se obtiene después de la combustión completa del material orgánico en los alimentos. En el caso del vino, esto podría incluir componentes de las uvas y otros ingredientes utilizados en la elaboración del vino. Los valores de la Base de Datos, representan la cantidad de ácido necesario para neutralizar los componentes alcalinos en el residuo mineral del vino. Probablemente, los valores de mi base de datos estén medidos en mg CaCO3/L.
+
+# - Magnesium: Definida en la base de datos como una variable numérica discreta. Describe la cantidad de Magnesio en la uva. El magnesio en los vinos es un mineral esencial que participa en la composición de la clorofila, influyendo en la cantidad de azúcar que asimila la uva. El magnesio en los vinos se mide generalmente en miligramos por litro (mg/L). Un estudio encontró que el contenido de magnesio en el VINO TINTO era de 72.15 mg/L, mientras que en el VINO BLANCO era de 93.13 mg/L.
+
+# - Phenols: Definida en la base de datos como una variable numérica continua. Los fenoles en los vinos son compuestos orgánicos que contribuyen al color, la astringencia (sensación táctil de sequedad o aspereza en la boca que aporta estructura y carácter al vino, especialmente en los tintos) y la textura del vino. Por lo valores que aporta la Base de Datos, parece que la unidad de medida sea meq/L.
+
+# - Flavanoids: Definida en la base de datos como una variable numérica continua. Los flavonoides son compuestos polifenólicos naturales presentes en los vinos que contribuyen al color, las sensaciones táctiles y sápidas (sabor agradable y satisfactorio al paladar) y tienen propiedades antioxidantes. LOS FLAVONOIDES SON UN SUBCONJUNTO DE LOS FENOLES. Por lo valores que aporta la Base de Datos, parece que la unidad de medida sea mg/L. En VINOS BLANCOS: Los niveles de flavonoides pueden variar generalmente entre 1 y 10 mg/L. En VINOS TINTOS: Los niveles de flavonoides pueden ser más altos, típicamente oscilando entre 10 y 50 mg/L. Algunos VINOS TINTO MUY CONCENTRADOS pueden tener niveles aún más altos, HASTA 100 mg/L o más.
+
+# - Nonflavanoid phenols: Definida en la base de datos como una variable numérica continua. LOS FENOLES no flavonoides son compuestos fenólicos presentes en el vino que NO PERTENECEN A LA CATEGORÍA DE FLAVONOIDES, e incluyen ácidos fenólicos y estilbenos, contribuyendo a las propiedades antioxidantes y sensoriales del vino. Dado que el rango en la base de datos es de 0.13 a 0.66, es posible que los valores estén expresados en gramos por litro (g/L).
+
+# - Proanthocyanins: Definida en la base de datos como una variable numérica continua. Las proantocianidinas (también conocidas como proantocianinas) son compuestos fenólicos pertenecientes a la clase de los taninos condensados que contribuyen a la astringencia, estructura y capacidad de envejecimiento del vino.Dado que los valores en la base de datos oscilan entre 0.41 y 3.58, es probable que estén expresados en gramos por litro (g/L). Estos valores son consistente con los rangos típicos para proantocianidinas en VINOS TINTOS. Más de 0.2 g/L: Vinos tintos ricos, entre 0.1 g/L y 0.2 g/L: Vinos tintos moderados y Menos de 0.1 g/L: Vinos blancos, rosados y tintos ligeros.
+
+# - Color: Definida en la base de datos como una variable numérica continua. Describe la intensidad del color del vino. Esta variable estará relacionada directamtene con las variables: PHENOLS, FLAVANOIDS, NONFLAVANOIDS y PROANTHOCYANINS (en las dos últimas variables en menor medida que las otras dos).
+
+# - Hue: Definida en la base de datos como una variable numérica continua. Se refiere al matiz o tonalidad predominante del color del vino, que puede variar desde tonos más claros hasta tonos más oscuros y proporciona información sobre la variedad de uva y el proceso de vinificación. Parece que esté muy relacionada con las variables: COLOR, PHENOLS, FLAVANOIDS, NONFLAVANOIDS y PROANTHOCYANINS.
+
+# - Dilution: Definida en la base de datos como una variable numérica continua. Se refiere a una técnica utilizada para medir la concentración de ciertos componentes, como los polifenoles, en los vinos diluidos, basándose en cómo interactúan con la luz en diferentes longitudes de onda. Esta técnica de dilución y medición de absorbancia a diferentes longitudes de onda está relacionada con la evaluación de componentes fenólicos, como los FENOLES, los FLAVONOIDES, los NO FLAVONOIDES y las PROANTOCIANIDINAS presentes en el vino. Se mide en absorbancia que es una medida adimensional. Se desconoce la longitud de onda que se ha empleado para obtener los datos de esta base de datos.
+
+
+# - Proline: Definida en la base de datos como una variable numérica discreta. Se refiere a un aminoácido presente en las uvas que puede influir en el sabor y la estructura del vino, así como en su proceso de fermentación y maduración.Dado los valores de la base de datos, es probable que estos estén expresados en microgramos por mililitro (μg/mL). 
+
+summary(data_FDL)
+
+# Tras ejecutar esta línea de código, la única información que me gustaría obtener es el % de cada nivel de la variable "Type":
+
+freq_type <- table(data_FDL$Type)
+porcentaje_Type <- (freq_type / dim(data_FDL)[1]) * 100
+print(porcentaje_Type)
+
+distr_var_cat (data_FDL)
+
+# Se observa que todos los niveles se encuentran entre el 25% y el 40% de las observaciones, por lo que no hay nigun nivel ni que destaque, ni que s pueda obviar.
+
+typeof(data_FDL)
+
+#La base de datos es una lista
+
+#Sin haber hecho nigún calculo, simplemente basándome en las definiciones de cada variable del dataset, y sin perjuicio de que un posterior análisis pueda hacer alterar mi punto de vista actual, concluyo:
+
+# - La variable "Alcohol" va a estar relacionada con las variables: "Malic" y "Proline", debido a la fermentación
+
+# - La Variable "Malic" estará relacionada con las variables: "Proanthocyanins" y "Proline". 
+
+# - Las variables "Ash" y "Alcalinity" tendrán una fuerte correlación.
+
+# - La variable "Magnesium" estará tabién relacionada con la variable "Proline", debido al sabor.
+
+# - Va a haber una fuerte correlación entre el siguiente grupo de variables, llamemosle "variables fenoles", que son: "Phenols", "Flavanoids", "Nonflavanoids" y "Proanthocyanins". 
+
+# - Las variables "color", "Hue" y "Dilution" se van a ver muy influenciadas por las "variables fenoles"
+
+# - Por tanto, parece, a priori, que el dataset está dividido en 4 grupos de variables diferentes: 1) Grupo 1: El factor "Type", 2) Grupo 2: "Alcohol", "Malic", "Magnesium" y "Proline", 3) Grupo 3: "Ash" y "Alcalinity" y 4) Grupo 4: "Phenols", "Flavanoids", "Nonflavanoids", "Proanthocyanins", "Color", "Hue" y "Dilution"
+
+#Veamos si estoy en lo cierto:
+
+analyze_correlation (data_FDL)
+
+# Tras analizar este último gráfico, me llama poderosamente la atención, la fuerte correlación (negativa) entre las variables "Hue" y "Malic"
+
+# Tras buscar información en la red, obtengo: "Aunque el ácido málico no influye directamente en el color del vino, su presencia y transformación durante el proceso de vinificación pueden tener efectos indirectos sobre la tonalidad y estabilidad del color del vino. La relación entre ácido málico y hue se establece principalmente a través de los cambios que ocurren durante la fermentación maloláctica y la interacción con otros componentes del vino"
+
+```
+
+<h1 style="font-size:25px;"><b> 1.b.2. DESCRIPCIÓN BASE DE DATOS - PREPROCESADO - Datos Ausentes y duplicidad de instancias </b></h1>
+
+```{r 1.b.2. DESCRIPCIÓN BASE DE DATOS - PREPROCESADO - Datos Ausentes y duplicidad de instancias}
+
+#Aunque ya la función "summary" me indicara que no existen valores ausentes, hago una segunda comprobación:
+
+sum(is.na(data_FDL))
+
+#Se confirma que no hay valores ausentes en el dataset
+
+#Pasamos a ver si existen instancias duplicadas, y si existen, se eliminan
+
+data_FDL <- eliminar_duplicados(data_FDL)
+nrow(data_FDL)
+
+#No hay instancias duplicadas puesto que la dimensión no varía.
+
+```
+
+<h1 style="font-size:25px;"><b> 1.b.3. DESCRIPCIÓN BASE DE DATOS - PREPROCESADO - Outliers_Histogramas</b></h1>
+
+```{r 1.b.3. DESCRIPCIÓN BASE DE DATOS - PREPROCESADO - Outliers_Histogramas}
+
+#Analizo si existen outliers entre las variables numéricas continuas por medio de histogramas:
+
+Alc_hist <- histogram_plot(data_FDL, "Alcohol")
+Mal_hist <- histogram_plot(data_FDL, "Malic")
+Ash_hist <- histogram_plot(data_FDL, "Ash")
+Alcali_hist <- histogram_plot(data_FDL, "Alcalinity")
+phe_hist <- histogram_plot(data_FDL, "Phenols")
+fla_hist <- histogram_plot(data_FDL, "Flavanoids")
+Nfla_hist <- histogram_plot(data_FDL, "Nonflavanoids")
+pro_hist <- histogram_plot(data_FDL, "Proanthocyanins")
+col_hist <- histogram_plot(data_FDL, "Color")
+Hue_hist <- histogram_plot(data_FDL, "Hue")
+Dil_hist <- histogram_plot(data_FDL, "Dilution")
+
+grid.arrange(Alc_hist,
+             Mal_hist, Ash_hist, 
+             Alcali_hist, nrow = 2, ncol=2)
+
+grid.arrange(phe_hist,
+             fla_hist, Nfla_hist, 
+             pro_hist, nrow = 2, ncol=2)
+
+grid.arrange(col_hist,
+             Hue_hist, Dil_hist, nrow = 3, ncol=1)
+
+# Tras observar estas gráficas, no parece que haya unos valores outliers muy significativos. Por lo que se observa, parece que pudiera haber outliers en las siguientes variables: "Malic", "Color" y "Hue"
+
+```
+
+<h1 style="font-size:25px;"><b> 1.b.4. DESCRIPCIÓN BASE DE DATOS - PREPROCESADO - Outliers_Boxplots</b></h1>
+
+```{r 1.b.4. DESCRIPCIÓN BASE DE DATOS - PREPROCESADO - Outliers_Boxplots}
+
+# Analicemos ahora las variables numéricas con diagramas de cajas:
+
+Alc_bp <- boxplot_plot(data_FDL, "Alcohol")
+Mal_bp <- boxplot_plot(data_FDL, "Malic")
+Ash_bp <- boxplot_plot(data_FDL, "Ash")
+Alcali_bp <- boxplot_plot(data_FDL, "Alcalinity")
+phe_bp <- boxplot_plot(data_FDL, "Phenols")
+fla_bp <- boxplot_plot(data_FDL, "Flavanoids")
+Nfla_bp <- boxplot_plot(data_FDL, "Nonflavanoids")
+pro_bp <- boxplot_plot(data_FDL, "Proanthocyanins")
+col_bp <- boxplot_plot(data_FDL, "Color")
+Hue_bp <- boxplot_plot(data_FDL, "Hue")
+Dil_bp <- boxplot_plot(data_FDL, "Dilution")
+
+grid.arrange(Alc_bp,
+             Mal_bp, Ash_bp, 
+             Alcali_bp, nrow = 2, ncol=2)
+
+grid.arrange(phe_bp,
+             fla_bp, Nfla_bp, 
+             pro_bp, nrow = 2, ncol=2)
+
+grid.arrange(col_bp,
+             Hue_bp, Dil_bp, nrow = 3, ncol=1)
+
+#Se aprecia que existen valores outliers en las siguientes variables: "Malic", "Ash", "Alcalinity", "Proanthocyanins", "color" y "Hue". No obstantem como se indica arriba, el número de outliers, no parece significativo. Veamos de que % de datos outliers existen en cada una de estas variables:
+
+```
+
+<h1 style="font-size:25px;"><b> 1.b.5. DESCRIPCIÓN BASE DE DATOS - PREPROCESADO - Análisis Outliers</b></h1>
+
+```{r 1.b.5. DESCRIPCIÓN BASE DE DATOS - PREPROCESADO - Análisis Outliers}
+
+#Se prepara una tabla con el % de los outliers en cada una de las variables indicadas arriba, de modo que:
+
+Mal_num_outl=outliers(data_FDL,"Malic")
+Ash_num_outl=outliers(data_FDL,"Ash")
+Alcal_num_outl=outliers(data_FDL,"Alcalinity")
+Pro_num_outl=outliers(data_FDL,"Proanthocyanins")
+Col_num_outl=outliers(data_FDL,"Color")
+Hue_num_outl=outliers(data_FDL,"Hue")
+
+Var_outl = c("Malic","Ash","Alcalinity","Proanthocyanins","Color","Hue")
+Perc_outl = c(Mal_num_outl,Ash_num_outl,Alcal_num_outl,Pro_num_outl,Col_num_outl,Hue_num_outl)/dim(data_FDL)[1] * 100
+
+data_FDL_outliers = data.frame(Variables = Var_outl, Porcentaje_Outliers = Perc_outl)
+data_FDL_outliers_sorted = data_FDL_outliers %>%
+  arrange(desc(Porcentaje_Outliers))
+
+data_FDL_outliers_sorted %>% kbl(caption = "Conjunto ouliers ordenados") %>% kable_minimal()
+
+# Se observa que la variable que más outliers contiene es "Alcalinity", la cual no llega ni a 2.25 % de datos outliers, por lo que se decide no tratar estos/as datos/instancias.
+
+```
+
+<h1 style="font-size:25px;"><b> 1.c. ANÁLISIS DISCRIMINANTE LINEAL - 3 variables independientes </b></h1>
+
+```{r 1.c. ANÁLISIS DISCRIMINANTE LINEAL - 3 variables independientes}
+
+# Lo que pide el enunciado es que realicemos un ANÁLISIS DISCRIMINANTE LINEAL que clasifique los vinos por tipo de calidad. Asumo, aunque no está completamente claro, que el enunciado se refiere a la clasificación de los vinos en función de la variable categórica "Type" (grupo 1):
+
+# El problema surge ahora en: ¿en base a que variables de mi base de datos hago esta clasificiación? O, dicho de otro modo, ¿qué variables deberia despreciar para este análsis? Son muchas variables y no tiene sentido usarlas todas a priori.
+
+# En primera instancia, voy a usar pocas variables y en función de la eficiencia del clasificador, iré aumentando a más. Por ello, solo voy a tomar una variable por grupo (definidos arriba). Obviamente, tomaré la variable que estime más importante
+
+# Del grupo 2: "Alcohol"
+# Del grupo 3: "Ash"
+# Del grupo 4: "Phenols"
+
+#De modo que, mi modelo quedaria definido como:
+
+data_FDL_calidad_3var = lda (Type~Alcohol+Ash+Phenols,data=data_FDL)
+
+#COMENTARIOS DE LOS RESULTADOS OBTENIDOS:
+
+#A partir de los centroides puedo obtener la siguiente información: 
+
+#En primer lugar, destaco, que los vinos de tipo 1, suelen tener valores mayores tanto de Alcohol, Ash como de Phenols.
+#Y en segundo lugar, destaco, como los vinos de tipo 3, suelen tener valores muy bajos de Phenols con respecto a los otros tipos.
+
+#Por otro lado, esta función aporta también, entre otros valores, los coeficientes de las dos funciones Discriminantes Lineales y los porcentajes de variabilidad total que explican cada una de las dos funciones Discriminantes Lineales.
+
+#En el LD1 se explica el 66,47% de la variabilidad total y destaca el peso negativo de la variable Alcohol. Lo que representa lo importante que es esta variable para el modelo.  
+#Y en el LD2 se explica el 33,53% de la variabilidad total y destaca el peso negativo de la variable Phenols.
+```
+
+<h1 style="font-size:25px;"><b> 1.d. EFICIENCIA DEL CLASIFICADOR - 3 variables </b></h1>
+
+```{r 1.d. EFICIENCIA DEL CLASIFICADOR - 3 variables}
+
+#Ahora vamos a calcular las predicciones basadas en el modelo que acabamos de ajustar:
+
+probs=predict(data_FDL_calidad_3var, newdata=data_FDL, type="prob") #type = "prob". Con esta opción obtenemos las probabilidades de pertenencia a cada clase, en lugar de las clases predichas directamente.
+
+#Una vez, ejecutada la línea de código de arriba, vemos como la función "predict" ha definido el tipo de cada vino en base a unas probabilidades. Con el objeto de calcular la eficiencia procedo del siguiente modo: 1) Pasar la lista de arriba a dataframe, 2) saco las 10 primeras instancias, para ver que información me aporta la función "predict" y 3) Calculo la eficiencia por medio de la función "mean":
+
+head(data.frame(probs),10)
+
+# Las 3 primeras columnas representan la probabilidad de que el vino concreto pertenezca a un tipo.
+
+# Las dos últimas columnas representan los valores de cada instancia en cada una de las dos funciones discriminantes calculadas anteriormente.
+
+# Pasamos al calculo de la eficiencia:
+
+Eficiencia= mean(probs$class==data_FDL$Type)
+
+Eficiencia
+
+# Se obtiene una eficiencia del 88.2%, la cual resulta, más que aceptable.
+```
+
+<h1 style="font-size:25px;"><b> 1.c.bis ANÁLISIS DISCRIMINANTE LINEAL - 2 variables independientes </b></h1>
+
+```{r 1.c.bis ANÁLISIS DISCRIMINANTE LINEAL - 2 variables independientes}
+#Por los resultados anteriores, he observado que las variables "Alcohol" y "Phenols" tiene un impacto más importante que la variable "Ash", por lo que procedo a obtener los mismos resultados que los anteriores teniendo en cuenta solo estas dos variables:
+
+data_FDL_calidad_2var = lda (Type~Alcohol+Phenols,data=data_FDL)
+
+#Calculo la eficiencia:
+
+probs_2=predict(data_FDL_calidad_2var, newdata=data_FDL, type="prob")
+Eficiencia_2= mean(probs_2$class==data_FDL$Type)
+Eficiencia_2
+
+#La eficiencia es de un 84.27%, la cual también se puede seguir considerando aceptable y además, contamos con una variable menos.
+
+#Procedo ahora a representar los resultados de este último modelo gráficamente:
+
+# En primer lugar, hago una predicción de los valores discriminantes de las observaciones en el conjunto de datos data_FDL
+
+scores_FDL = predict(data_FDL_calidad_2var, newdata=data_FDL)$x
+
+# Trasnformo los datos anteriores a un data frame:
+
+scores_FDL_df <- data.frame(scores_FDL, Type = data_FDL$Type)
+
+#Hallo los centroides de cada tipo de vino en el espacio de las variables LD1 y LD2
+
+centroids <- aggregate(cbind(LD1, LD2) ~ Type, data = scores_FDL_df, mean)
+
+#Los ordenos de menor a mayor:
+
+centroids_LD1 <- centroids[order(centroids$LD1), ]
+centroids_LD2 <- centroids[order(centroids$LD2), ]
+
+#Hallo los puntos de corte, a través de la media de los centroides, de modo que elimino los valores extremos de las columnas LD1 y LD2 respectivamente en un sumatorio y el otro extremo en el otro sumatorio. De modo que:
+
+cutoffs_LD1 <- (centroids_LD1$LD1[-nrow(centroids_LD1)] + centroids_LD1$LD1[-1]) / 2
+cutoffs_LD2 <- (centroids_LD2$LD2[-nrow(centroids_LD2)] + centroids_LD2$LD2[-1]) / 2
+
+#Representación gráfica de los resultados:
+
+dispersion_plot (scores_FDL, data_FDL, "Alcohol",cutoffs_LD1,cutoffs_LD2)
+dispersion_plot (scores_FDL, data_FDL, "Phenols",cutoffs_LD1,cutoffs_LD2)
+dispersion_plot_factor (scores_FDL, data_FDL, "Type",cutoffs_LD1,cutoffs_LD2)
+
+#Con las líneas horizontales y verticales que representan los puntos de corte, se observa como existe un cambio evidente en los colores de cada uno de los tres gráficos. Evidentemente, este cambio se acentúa en el último gráfico donde se representa la variable "Type". Es por ello que, concluyo que, con estos valores de corte de los LD1 y LD2 se puede hacer una muy buena claificación de los tipos de vino.
+
+```
+
+<h1 style="font-size:30px;"><b> EJERCICIO 2 </b></h1>
+
+<h1 style="font-size:25px;"><b> 2.a.1. CARGA DE DATOS IRIS </b></h1>
+
+```{r 2.a.1. CARGA DE DATOS IRIS}
+
+#Se carga la base de datos IRIS:
+
+data(iris)
+data_cluster_ori = iris
+head (data_cluster_ori)
+data_cluster_ori=as.data.frame(data_cluster_ori)
+
+```
+
+<h1 style="font-size:25px;"><b> 2.a.2. ANÁLISIS EXPLORATORIO </b></h1>
+
+```{r 2.a.2. ANÁLISIS EXPLORATORIO}
+
+#Se empieza analizando las distintas variables que contiene la base de datos por medio de las funciones: "str", "summary" y "typeof"
+
+str (data_cluster_ori)
+
+#Se observa que la base de datos se compone de 150 observaciones y 5 variables. Las variable se resumen a continuación:
+
+# - Sepal.Length: Definida en la base de datos como una variable numérica continua. Describe la longitud del sépalo. Dados los datos proporcionados, estos pueden estar medidos en cm o en mm. Voy a asumir que los datos vienen dados en cm.
+
+# - Sepal.Width: Definida en la base de datos como una variable numérica continua. Describe el ancho del sépalo. Dados los datos proporcionados, estos pueden estar medidos en cm o en mm. Voy a asumir que los datos vienen dados en cm.
+
+# - Petal.Length: Definida en la base de datos como una variable numérica continua. Describe la longitud del pétalo. Dados los datos proporcionados, estos pueden estar medidos en cm o en mm. Voy a asumir que los datos vienen dados en cm.
+
+# - Petal.Width: Definida en la base de datos como una variable numérica continua. Describe el ancho del pétalo. Dados los datos proporcionados, estos pueden estar medidos en cm o en mm. Voy a asumir que los datos vienen dados en cm.
+
+# - Species: Definida en la base de datos como una variable categórica. Describe la especie de la observación en cuestión. Hay 3 niveles: Setosa, Versicolor y Virginica
+
+summary(data_cluster_ori)
+
+#No se observan datos "NAs" o ausentes.
+
+#La distribución de las especies en el dataset es homogénea para las 3 especies, por tanto:
+
+distr_especies = data_cluster_ori %>%
+  filter(Species == "setosa") %>%
+  nrow()
+
+porcentaje_Species = distr_especies/dim(data_cluster_ori)[1]*100
+
+#Cada especie se ve representada en el dataset con un 33.33%. Gráficamente:
+
+distr_var_cat (data_cluster_ori)
+
+typeof(data_cluster_ori)
+
+# Se confirma que el dataset es una lista.
+
+#Pasamos a estudiar la correlación entre las variables numéricas:
+
+analyze_correlation (data_cluster_ori)
+
+#Se observa una importante correlación entre las siguientes variables independientes (por orden de magnitud en cuanto a correlación):
+
+#1) Petal.Width y Petal.Length
+#2) Petal.Length y Sepal.Length
+#3) Petal.Width y Sepal.Length
+
+# Principal conclusión: Hay una clara correlación entre las 3 variables: "Sepal.Length", "Petal.Length" y "Petal.Width". Sin embargo, podemos decir que la variable "Sepal.Width" "va por libre".
+
+#Hay que prestar especial atención a la fuerte correlación entre las variables "Petal.Width" y "Petal.Length".
+
+#Por tanto, a priori, parece que hay 3 grupos de variables en el dataset:
+
+#Grupo 1: Sepal.Length, Petal.Length y Petal.Width
+#Grupo 2: Sepal.Width
+#Grupo 3: Species
+
+#Pasamos a ver si existen instancias duplicadas, y si existen, se eliminan
+
+data_cluster_ori <- eliminar_duplicados(data_cluster_ori)
+nrow(data_cluster_ori)
+
+#Se observa que había una instancia duplicada, la cual se ha eliminado, puesto que hemos pasado a tener 149.
+
+#Analizo ahora si existen outliers entre las variables numéricas continuas por medio de histogramas:
+
+Sep.l_hist <-  histogram_plot(data_cluster_ori, "Sepal.Length")
+Sep.w_hist  <- histogram_plot(data_cluster_ori, "Sepal.Width")
+Pet.l_hist  <- histogram_plot(data_cluster_ori, "Petal.Length")
+Pet.w_hist  <- histogram_plot(data_cluster_ori, "Petal.Width")
+
+grid.arrange(Sep.l_hist,
+             Sep.w_hist, Pet.l_hist, 
+             Pet.w_hist, nrow = 2, ncol=2)
+
+# Tras observar estas gráficas, no parece que haya unos valores outliers muy significativos. Comprobemos ahora estos mismos outliers mediante diagrama de cajas.
+
+Sep.l_bp <- boxplot_plot(data_cluster_ori, "Sepal.Length")
+Sep.w_bp <- boxplot_plot(data_cluster_ori, "Sepal.Width")
+Pet.l_bp <- boxplot_plot(data_cluster_ori, "Petal.Length")
+Pet.w_bp <- boxplot_plot(data_cluster_ori, "Petal.Width")
+
+grid.arrange(Sep.l_bp,
+             Sep.w_bp, Pet.l_bp, 
+             Pet.w_bp, nrow = 2, ncol=2)
+
+# La variable "Sepal.Width" puede que contenga valores outliers, pero no parece que sean muy significativos. Caluclo el % de outliers en el dataset de esta variable para confirmar esto:
+
+Sep.w_outl=outliers(data_cluster_ori,"Sepal.Width")
+Perc_outl = c(Sep.w_outl)/dim(data_cluster_ori)[1] * 100
+Perc_outl
+
+#Solo hay un 2.68% de datos outliers en la variable independiente "Sep.w_outl". No eliminamos outliers.
+
+# Con esto quedaría por finaliazda el análisis explotatorio del dataset.
+
+```
+
+<h1 style="font-size:25px;"><b> 2.b. NÚMERO DE CLÚSTERS </b></h1>
+
+```{r 2.b. NÚMERO DE CLÚSTERS}
+#En primer lugar, lo que debemos hacer es valorar la idea de si las variables con las que contamos son adecuadas para el análisis.
+
+#1) Número de variables: A estas alturas del análisis, considero que no cuento con razones de peso para eliminar niguna de las variables.
+#2) Transformación de variables (Normalización y centrado de las variables): Tampoco creo que sea necesario, a priori, puesto que todas las variables se enceuntran en el mismo orden de magnitud y medidas en la misma unidad.
+
+#Aplico la función "dist" para hallar las distancias euclideas.
+
+#Para llevar a cabo este ejercicio, lo primero que voy a hacer es eliminar la variable categórica del dataset. De modo que:
+
+data_cluster_ori_wo_cat = data_cluster_ori[,-"Species"]
+distancias_cluster_ori = dist(data_cluster_ori_wo_cat,method = "euclidean")
+
+#Procedo a llevar a cabo un método no jerárquico (k-means)
+
+#Procedimiento:
+
+# 1) Se comienza dividiendo los casos o puntos en un número prefijado de grupos.
+# 2) Se calcula el centro (media) de cada uno de esos grupos.
+# 3) Se reasigna cada punto al grupo de cuyo centro se encuentre más cercano.
+# 4) Se vuelven a calcular los centros de cada grupo.
+# 5) Se vuelven a repetir los pasos 3 y 4 hasta que ningún punto cambie de grupo.
+
+d=distancias_cluster_ori
+
+# 1) Se comienza dividiendo los casos o puntos en un número prefijado de grupos. Para ello:
+
+# Fija semilla inicial de números pseudoaleatorios,para obtener misma serie aleatoria en ejecuciones.
+
+set.seed(123)
+
+#Lo primero que debo determinar es el número de grupos (el valor de k). Para ello:
+
+# Creo vector "Errores", sin datos
+# Creo variable "K_Max" con la cant. maxima de k a analizar
+
+Errores <-NULL
+K_Max   <-10
+
+# Ejecuto k-means con diferentes cluster, desde 1 hasta 10
+# Luego guardo el error de cada ejecucion en el vector "Errores"
+
+i = 0
+
+for (i in 1:K_Max)
+  {
+  Errores[i] <- sum(kmeans(d[-1], centers=i)$withinss)
+}
+# Grafico el vector "Errores" en función de los k_means definidos del 1 al 10:
+
+k_means_plot = 1:10
+
+plot(k_means_plot, y=Errores, type="b", 
+              xlab="Cantidad de Cluster", 
+              ylab="Suma de error")
+
+#Parece que el error se "estabiliza" a partir de k=4, por tanto tomo este valor para determinar el número de grupos.
+```
+
+<h1 style="font-size:25px;"><b> 2.c. CLÚSTER Y REPRESENTACIÓN GRÁFICA </b></h1>
+
+```{r 2.c. CLÚSTER Y REPRESENTACIÓN GRÁFICA}
+
+#Una vez definido el valor k=4, aplico la función hkmeans para la clasificación jerárquica
+
+hkmeans_cluster <- hkmeans(x = data_cluster_ori_wo_cat, hc.metric = "euclidean",
+                           hc.method = "average", k = 4)
+hkmeans_cluster
+
+#En los resultados se observa la siguiente información:
+
+# Como k era igual a 4, hay 4 clústeres: 50, 39, 28, 32.
+# Luego hay una matriz de centroides que indica el valor medio de cada variable en cada clúster.
+# Luego, en el "clustering vector" se indica el clúster al que pertenecerá cada instancia.
+# Quisiera detenerme en comentar los siguientes resultados obtenidos:
+
+# Within cluster sum of squares by cluster:
+# [1] 15.151000 13.229231  9.749286 18.703437
+# (between_SS / total_SS =  91.6 %)
+
+# De estos datos obtengo que en el cluster 3 los valores son muy compactos, puesto que sus sumas de cuadrados es baja,  mientras que, en el culster 4, los valores están muy dispersos.
+
+# El 91.6% representa la variabilidad total de los datos que es explicada por los clusters.
+
+# Representación gráfica de los clústers:
+
+fviz_cluster(object = hkmeans_cluster, pallete = "jco", repel = TRUE) +
+  theme_bw() + labs(title = "Hierarchical k-means Clustering")
+
+#Quiero relacionar ahora los clúster con la variable categórica especies que fue anteriomente elminida para el estudio:
+
+data_cluster_ori$cluster <- hkmeans_cluster$cluster
+
+ggplot(data_cluster_ori, aes(x = Sepal.Length, y = Sepal.Width, color = as.factor(Species))) +
+  geom_point(aes(shape = as.factor(cluster))) +
+  scale_shape_discrete(guide = guide_legend(title = "Cluster")) +
+  theme_bw() +
+  labs(title = "Hierarchical k-means Clustering - Species", color = "Species")
+
+#De este gráfico observo lo siguiente:
+
+#- Las setosas se han clasificado en su mayoría en el cluster 1.
+#- En las versicolor hay mezcla entre los cluster 2 y 3.
+#- Las virginicas se posicionan entre los clusters 2 y 4 con un ligero predominio del 4.
+
+# Se comprueban mis conclusiones por medio de la siguiente tabla:
+
+tab <- table(data_cluster_ori$Species, data_cluster_ori$cluster)
+tab_percent <- prop.table(tab, margin = 1) * 100
+tab_percent %>% kbl(caption = "Species vs Clusters en %") %>% kable_minimal()
+
+```
+
+<h1 style="font-size:30px;"><b> EJERCICIO 3 </b></h1>
+
+<h1 style="font-size:25px;"><b> 3.a.b. ANALIZAR MATRIZ DE CORRELACIONES Y ANÁLISIS FACTORIAL </b></h1>
+
+```{r 3.a.b. ANALIZAR MATRIZ DE CORRELACIONES Y ANÁLISIS FACTORIAL}
+
+#Suponiendo que los valores representados en la gráfica significan:
+
+# 1 = Extrovertido
+# 2 = Sociable
+# 3 = Trabajador
+# 4 = Obediente
+# 5 = Buen corazón
+# 6 = Feliz
+
+#Se obtienen las siguientes conclusiones:
+
+# - Por lo general, no existe una fuerte correlación, ni positiva ni negativa, entre ninguna de las cualidades preguntadas.
+# - Por destacar alguna correlación diría que podria haber algo de relación entre una persona extrovertida y sociable; y luego, entre una persona feliz y de Buen Corazón.
+# - Quizás, a diferencia de lo que estamos acostumbrados analizar, lo que se pueda destacar de esta matriz principalmente, por tener covarianzas próximas a 0, es la "no correlación" entre las cualidades: 1) Sociable y trabajador; 2) Extrovertido y Obediente; 3) Extrovertido y Buen Corazón; 4) Trabajador y Buen Corazón; 5) Obediente y Buen Corazón.
+# - De todas las variables mencionadas en el punto anterior, quisiera destacar la independencia que tienen las siguietnes variables con el resto: "Trabajador", "Obediente". Esta conclusión que indico obedece a que las covarianzas en la matriz de correlacion relacionadas con estas variables, no existe una fuerte correlación con ningúna otra variable. Entre ellas, la covariaza es de 0.343. No supera el 0.5 y tampoco se podria decir que están relacionadas entre ellas.
+# - A priori, y tras este análisis, diría que el data set se agrupa en cuatro grupos: 1) Grupo 1: "Extrovertida" + "Sociable"; 2) Grupo 2: "Feliz" + "Buen Corazón", 3) Grupo 3: "Trabajador"; y 4) Grupo 4: "Obediente"
+
+# Dado que hay evidencias de que existe correlación entre las variables y que, por tanto, la matriz de correlación no es una matriz de identidad, se procede a realizar un ANÁLISIS FACTORIAL:
+
+#Un punto a destacar es que es preferible realizar un análisis factorial en una matriz de correlaciones en lugar de en los datos brutos, ya que esto normaliza las variables a una escala común.
+
+Extrovertido = c(1, 0.583, -0.132, -0.020, -0.038, -0.219)
+Sociable = c(0.583,1,0.074,0.326,0.270,-0.257)
+Trabajador = c(-0.132,  0.074,  1,  0.343,  0.002,  0.030)
+Obediente = c (-0.020,  0.326,  0.343,  1,  0.001, -0.254)
+Buen_Corazon = c(-0.038,  0.270,  0.002,  0.001,  1,  0.520)
+Feliz = c(-0.219, -0.257,  0.030, -0.254,  0.520,  1)
+
+Factorial_ori = data.frame(rbind(Extrovertido,Sociable,Trabajador,Obediente,Buen_Corazon,Feliz))
+
+#En primer lugar, procedo averiguar el número de factores que debo extraer para la clasificación por medio del diagrama de sedimentación:
+
+fa.parallel(Factorial_ori,fm="gls") # "gls" = método de mínimos cuadrados generalizados
+
+# A pesar de que se recomienda usar tres factores, del diagrama de sedimentación observo que también podriamos tomar 2 factores para el análisis factorial:
+
+# Por tanto, realizo un análisis factorial en el conjunto de datos Factorial_ori, extrayendo dos factores utilizando el método de máxima verosimilitud y aplicando una rotación Varimax para facilitar la interpretación de los factores.
+
+#Para extraer los factores usamos el método de Rotación. La rotación consiste en girar los ejes factoriales para que éstos se aproximen a las variables originales.
+
+#El método de rotación ortogonal que usaré será el VARIMAX, que intenta maximizar la varianza de los factores. De modo que:
+
+resultados_fa <- fa(Factorial_ori, nfactors = 2, fm = "ml", rotate = "varimax")
+
+#Desgloso los resultados obtenidos:
+
+#Factor Analysis using method =  ml
+#Call: fa(r = Factorial_ori, nfactors = 2, rotate = "varimax", fm = "ml")
+#Standardized loadings (pattern matrix) based upon correlation matrix
+#     ML1   ML2     h2    u2 com
+#X1  0.60 -0.13 0.3822 0.618 1.1
+#X2  0.99  0.12 0.9950 0.005 1.0
+#X3  0.08 -0.01 0.0058 0.994 1.0
+#X4  0.33 -0.05 0.1147 0.885 1.0
+#X5  0.15  0.99 0.9950 0.005 1.0
+#X6 -0.33  0.58 0.4436 0.556 1.6
+
+# ML1 y ML2 representan los factores y estos tienen unos "pesos" en cada una de las variables. Estos pesos es la matriz 6x2 que se muestra. Las columnas h2 y u2 representan:
+
+# - h2: Esta es la comunalidad de la variable, que es la proporción de la varianza de la variable que es explicada por los factores comunes
+# - u2: Esta es la unicidad de la variable, que es la proporción de la varianza de la variable que es única para esa variable y no es explicada por los factores comunes. Es simplemente 1 - h2.
+# - com: Esta es la complejidad del ítem, que se refiere al número de factores necesarios para explicar la varianza en una variable. Si tiene un 1 significa que solo necesita un factor para explicar la variable.
+
+#En cuanto a esta tabla:
+
+#                       ML1  ML2
+#SS loadings           1.60 1.34
+#Proportion Var        0.27 0.22
+#Cumulative Var        0.27 0.49
+#Proportion Explained  0.54 0.46
+#Cumulative Proportion 0.54 1.00
+
+#Llama la atencion que solo el 49% de la varianza total es explicada con los 2 factores, veamos que pasa si aumentamos a 3 factores como me recomendaban anteriormente:
+
+resultados_fa_3_fact <- fa(Factorial_ori, nfactors = 3, fm = "ml", rotate = "varimax",scores = "Bartlett")
+
+resultados_fa_3_fact
+
+#Con 3 factores la varianza total explicada aumenta al 63%, por lo que me quedo con esta solución.
+
+#De los resultados obtenidos por este último análisis se concluye que las COVARIANZAS de las variables que mejor explican el modelo con los factores extraidos son: Sociable y Buen Corazón, puesto que su h2 roza la unidad.
+
+#Por úlitmo, en el estudio de los resultados, explico los siguientes:
+
+# - Fit based upon off diagonal values = 0.99 --> Esto sugiere que tu modelo se ajusta muy bien a los datos
+
+# -                                                    ML2  ML1  ML3
+#   Correlation of (regression) scores with factors   0.98 1.00 0.82
+#   Multiple R square of scores with factors          0.96 0.99 0.68
+#   Minimum correlation of possible factor scores     0.91 0.99 0.36
+
+# Se percibe como los factores ML1 y ML2 explican muy bien el modelo. El tercero ya lo explica algo peor, puesto que los valores de esta tabla son menores.
+
+```
+
+<h1 style="font-size:25px;"><b> 3.c. ANÁLISIS FACTORIAL - Interpretación de los factores </b></h1>
+
+```{r 3.c. ANÁLISIS FACTORIAL - Interpretación de los factores}
+
+#Para la interpretación de los factores, uso la función "fa.diagram"
+
+fa.diagram(resultados_fa_3_fact)
+
+#El ML1 destaca las varianzas/covarianzas de "Buen Corazón" y "Feliz", es decir, el grupo 2 que definí arriba. Explica el 22% de la varianza.
+
+#El ML2 destaca las varianzas/covarianzas de "Extrovertido" y "Sociable", es decir, el grupo 1 que definí arriba. Explica el 25% de la varianza.
+
+#El ML3 destaca las varianzas/covarianzas de "Trabajador"y "Obediente", es decir, los grupos 3 y 4 que definí arriba. Explica el 16% de la varianza.
+
+```
+
+<h1 style="font-size:25px;"><b> 3.d. ANÁLISIS FACTORIAL - Presentación valoración general </b></h1>
+
+```{r 3.d. ANÁLISIS FACTORIAL -  Presentación valoración general}
+
+#La valoración general la voy a presentar por medio de los pesos absolutos que cada factor tiene sobre las covarianzas / varianzas de la variable (personalidad). Estos pesos se pasa a valores absolutos, de este modo puedo valorar correctamente la correlación que tiene cada factor sobre cada personalidad, de modo que:
+
+weights=data.frame(abs(resultados_fa_3_fact$weights))
+Personalidades = c("Extrovertido","Sociable","Trabajador","Obediente","Buen Corazon","Feliz")
+rownames(weights) <- Personalidades
+weights
+
+matplot(weights, type = "o", lty = 1, col = 1:3, pch = 19, xaxt = "n", xlab="Personalidades", ylab="Pesos")
+axis(1, at = 1:nrow(weights), labels = row.names(weights))
+legend("topright", legend = colnames(weights), col = 1:3, lty = 1, pch = 19, title="Factores")
+
+#Este gráfico casa con el anterior en tanto en cuanto:
+
+#--> El factor ML1 presenta una alta correlación con las varianzas/covarianzas de la variable de personalidad: Buen Corazón
+#--> El factor ML2 presenta una alta correlación con las varianzas/covarianzas de la variable de personalidad: Sociable
+#--> El factor ML3 presenta una alta correlación con las varianzas/covarianzas de la variable de personalidad: Obediente
+
+```
+
+<h1 style="font-size:30px;"><b> EJERCICIO 4 </b></h1>
+
+<h1 style="font-size:25px;"><b> 4.0. CORRESPONDENCIAS MÚLTIPLES - Carga de datos y análisis de los datos - PREPROCESADO </b></h1>
+
+```{r 4.0. CORRESPONDENCIAS MÚLTIPLES - Carga de datos y análisis de los datos - PREPROCESADO}
+#Se carga la base de datos AdultUCI:
+
+data("AdultUCI")
+data_CM_Ori = AdultUCI
+head (data_CM_Ori)
+
+#Esta base de datos parece representar datos sobre diferentes adultos que van desde los 17 hasta los 90 años. Variables:
+
+# - age = Edad
+# - workclass = La clase de trabajo que tiene el adulto (si trabaja en el sector público o no).
+# - education = El nivel de educación con el que cuenta el adulto.
+# - education-num = Es una variable que representa los años de estudio del adulto. Relacionada con la variable education
+# - marital-status = Estado civil
+# - occupation = El tipo de ocupación que tiene el adulto. Supongo que algo estrá relacionada con la variable "workclass"
+# - relationship = El tipo de relación que tendrá el adulto. Supongo que relacionada con la variable "marital-status"
+# - race = Raza
+# - sex = sexo
+# - capital-gain = La ganacia de capital del adulto
+# - capital-loss =La pérdida de capital del adulto
+# - fnlwgt = Número de personas que los encuestadores del censo creen que representa la observación.
+# - hours-per-week = Horas trabajadas por semana. Hay valores de esta variable por encima del 99%.
+# - native-country =  Pais de origen. Esta variable estará relacionada con la variable raza.
+# - income = Una variable categórica que indica si los ingresos son altos o bajos. Supongo que relacionada con las variables capital-gain y capital-loss
+
+#Se analiza el conenido de los datos:
+
+str(data_CM_Ori)
+
+# El dataset presenta:
+
+# 48842 observaciones y 15 variables
+# 6 variables enteras
+# 7 factores
+# y 2 factores ordenado --> En un factor ordenado, esto es, los niveles tienen un orden específico
+
+summary(data_CM_Ori)
+sum(is.na(data_CM_Ori$education))
+
+# Se observan valores ausentes en las sigueintes variables: 1) workclass (Factor - 8 niveles), 2) occupation (Factor - 14 niveles), 3) native-country (Factor - 7 niveles) y 4) income  (Factor ordenado - 2 niveles) 
+
+sum(is.na(data_CM_Ori))
+sum(is.na(data_CM_Ori))/(nrow(data_CM_Ori)*ncol(data_CM_Ori))*100
+
+# En total, hay 22746 valores ausentes, esto corresponde a un 3.1%. Una cantidad de datos ausentes bastante importante.
+
+# Calculo el nuúmero de instancias que cuentan con el 100% de los valores. Guardo también este "nuevo" dataframe:
+
+data_CM_sinNA <- na.omit(data_CM_Ori)
+nrow(data_CM_sinNA)
+nrow(data_CM_sinNA)/nrow(data_CM_Ori)*100
+
+#El número de observaciones sin NAs es de 30162, esto corresponde a un 61.75%, lo cual, podría ser una base de datos bastante representativa de la original.
+#De esta base de datos obtenida, elimino las instancias duplicadas:
+
+data_CM_sinNA_sinDUP = eliminar_duplicados (data_CM_sinNA)
+nrow(data_CM_sinNA_sinDUP)
+nrow(data_CM_sinNA_sinDUP)/nrow(data_CM_Ori)*100
+
+#Me quedo entonces con 30139 observaciones, que corresponde a un 61.70% del número de observaciones de la base de datos original.
+
+#Analizo la composición de las variables categóricas de este último dataframe:
+
+x <- inspect_cat(data_CM_sinNA_sinDUP)
+show_plot(x)
+
+#En lo que respecta a las variables con datos ausentes:
+
+# - workclass: La mayor parte de los indiviuos, más del 50%, trabajan en empresa privada. Imputo los NA con el nivel: "Private", porque es una "moda destacada"
+# - occupation: En el diagrama no queda claro. Por los niveles que tiene esta variable, no la veo muy representativa de la base de datos. Considero que sería adecuada eliminar esta variable, pero al ser requerida para el análisis, la mantengo
+# - native-country: La mayor parte de los indiviuos, más del 50%, son de United-States. Imputo los NA con el nivel: " United-States", porque es una "moda destacada".
+# - income: En esta variable tiene dos niveles. Los valores NAs se van a prorratear entre los dos niveles. No osbtane, es la imputación que más dudas me genera. Voy a imputar las otras 3 variables y luego decido.
+
+#Imputación de los NAs de la variable "workclass". Tenemos 33906 valores "Private" en el dataset original:
+
+data_CM_Ori$workclass <- replace(data_CM_Ori$workclass, is.na(data_CM_Ori$workclass),"Private")
+df_workclass=distinct_function_count(data_CM_Ori, "workclass")
+df_workclass %>% kbl(caption = "Niveles workclass") %>% kable_minimal()
+
+#Imputación de los NAs de la variable "native-country". Tenemos 43832 valores "United-States" en el dataset original:
+
+data_CM_Ori$`native-country` <- replace(data_CM_Ori$`native-country`, is.na(data_CM_Ori$`native-country`),"United-States")
+df_native=distinct_function_count(data_CM_Ori, "native-country")
+df_native = head(df_native,10)
+df_native %>% kbl(caption = "Niveles native-country") %>% kable_minimal()
+
+#Para la imputación de los valores NAs de la variable "income" voy a usar un modelo no supervisado. La idea es hacer un clustering, clasificar los datos de income en dos areas (k=2) e imputar los datos desconocidos una vez tengamos el modelo y con el resto de datos de las otras variables.
+
+# Detallo el procedimiento:
+
+#Creo un nuevo data frame donde voy desde donde van a partir todos los tratamientos:
+
+data_CM_Income_t = data_CM_Ori
+
+# Ordeno el dataframe de manera decreciente en función de la variable "fnlwgt" de modo que cojo las observaciones más representativas
+
+data_CM_Income_t <- data_CM_Income_t[order(data_CM_Income_t$fnlwgt, decreasing = TRUE), ]
+
+#Se eliminan las filas con NAs en la variable "income":
+
+data_CM_Income_t <- na.omit(data_CM_Income_t)
+summary(data_CM_Income_t)
+
+# Identifico las columnas numéricas
+
+numeric_columns <- sapply(data_CM_Income_t, is.numeric)
+
+# Normalizo solo las columnas numéricas y reduzco a 5000 las observaciones de estudio para un mejor manejo de los datos. Me quedo solo con las variables numéricas para poder ejecutar el clustering
+
+data_CM_Income_t <- head(data_CM_Income_t,5000)
+data_CM_Income_NS = data_CM_Income_t[, numeric_columns]
+data_CM_WIncome_NS = cbind(data_CM_Income_NS,income=data_CM_Income_t$income)
+data_CM_Income_scaled <- scale(data_CM_Income_NS)
+
+#Aplico modelo k-means con k=4:
+
+hkmeans_income <- hkmeans(x = data_CM_Income_scaled, hc.metric = "euclidean",
+                           hc.method = "average", k = 4)
+
+#Represento gráficamente:
+
+data_CM_WIncome_NS$cluster <- hkmeans_income$cluster
+
+#Mi objetivo es identificar donde se concentran la mayoria de los ingresos grandes, que al final es el nivel más pequeño dentro de la variable categórica income. Con este gráfico, saco una conclusión interesante
+
+ggplot(data_CM_WIncome_NS, aes(x = age, y = `education-num`, color = as.factor(income))) +
+  geom_point(aes(shape = as.factor(cluster))) +
+  scale_shape_discrete(guide = guide_legend(title = "Clustering")) +
+  theme_bw() +
+  labs(title = "Hierarchical k-means Clustering - income", color = "income")
+
+#Aunque a simple vista no soy capaz de distinguir qué cluster corresponde a cada grupo, sí que veo que los ingresos altos se concentran dentro de las edades medias y con un nivel de estudio alto.
+
+#Para identificar el % de cluster donde se concentran los dos niveles de ingresos, aplico la siguiente línea de código:
+
+tab <- table(data_CM_WIncome_NS$income, data_CM_WIncome_NS$cluster)
+tab_percent <- prop.table(tab, margin = 1) * 100
+tab_percent %>% kbl(caption = "Income vs Clusters en %") %>% kable_minimal()
+
+#Observo que el nivel de ingresos "small" se reparte entre los cluster 1 y 2, siendo mayoritario el 1.
+#El nivel de ingresos "large" se concentra principalmente en el cluster 2.
+
+#Por medio de este análisis, imputo los datos faltantes de la variable income en el dataset original:
+
+#Tomo ahora las observaciones donde haya datos NA de la variable income:
+
+data_CM_Income_NA <- data_CM_Ori[is.na(data_CM_Ori$income), ]
+
+# Normalizo solo las columnas numéricas y reduzco a 5000 las observaciones de estudio para un mejor manejo de los datos. Me quedo solo con las variables numéricas para poder ejecutar el clustering
+
+data_CM_woIncome_NA = data_CM_Income_NA[, numeric_columns]
+data_CM_WIncome_NA = cbind(data_CM_woIncome_NA,income=data_CM_Income_NA$income)
+data_CM_woIncome_NA_Scaled <- scale(data_CM_woIncome_NA)
+
+#Aplico modelo k-means con k=2:
+
+hkmeans_income_NA <- hkmeans(x = data_CM_woIncome_NA_Scaled, hc.metric = "euclidean",
+                           hc.method = "average", k = 2)
+
+# Añadimos el cluster a las observaciones originales
+
+data_CM_WIncome_NA$cluster <- hkmeans_income_NA$cluster
+
+# Imputamos los valores ausentes de income
+data_CM_WIncome_NA$income[is.na(data_CM_WIncome_NA$income) & data_CM_WIncome_NA$cluster == 1] <- "small"
+data_CM_WIncome_NA$income[is.na(data_CM_WIncome_NA$income) & data_CM_WIncome_NA$cluster == 2] <- "large"
+
+#Transfiero los datos al dataset data_CM_Ori:
+
+data_CM_Ori$income[is.na(data_CM_Ori$income)] <- data_CM_WIncome_NA$income
+
+# Valido imputación
+summary(data_CM_Ori$income)
+table(data_CM_Ori$income)
+
+#Una vez, se han imputado todos los valores del data set, se prosigue con el preprocesado de los datos originales:
+
+#Analzo ahora la correlación de las variables numéricas:
+
+data_CM_Ori_num = data_CM_Ori[, numeric_columns]
+correlacion_pearson_df <- cor(data_CM_Ori_num, use = "pairwise.complete.obs")
+correlacion_pearson_df %>% kbl(caption = "Matriz Correlación") %>% kable_minimal()
+
+# La matriz de correlaciones arroja que no hay ninguna variable numércica correlacionada con ninguna otra.
+
+#Se eliminan ahora las posibles instancias repetidas. Originalmente habían 48842 observaciones
+
+data_CM_Ori <- eliminar_duplicados(data_CM_Ori)
+nrow(data_CM_Ori)
+
+#Pasamos ahora a 48701 observaciones eliminando las duplicadas.
+
+# Analicemos ahora las variables numéricas con diagramas de cajas:
+
+age_bp <- boxplot_plot(data_CM_Ori, "age")
+fnlwgt_bp <- boxplot_plot(data_CM_Ori, "fnlwgt")
+edu_bp <- boxplot_plot(data_CM_Ori, "education-num")
+c_g_bp <- boxplot_plot(data_CM_Ori, "capital-gain")
+c_l_bp <- boxplot_plot(data_CM_Ori, "capital-loss")
+hpw_bp <- boxplot_plot(data_CM_Ori, "hours-per-week")
+
+grid.arrange(age_bp,
+             fnlwgt_bp, nrow = 1, ncol=2)
+
+grid.arrange(edu_bp,
+             c_g_bp , nrow = 1, ncol=2)
+
+grid.arrange(c_l_bp,
+             hpw_bp, nrow = 1, ncol=2)
+
+#Existen gran número outliers. Destaca sobre todo los de las variables capital-gain y capital-loss. 
+
+#Voy a reducir el dataset, mediante las siguientes actuaciones: 1) Voy a eliminar las variables capital-gain y capital-loss porque considero que no me están aportando una información fiable.
+
+
+data_CM_Ori$`capital-gain` = NULL
+data_CM_Ori$`capital-loss` = NULL
+
+#Por otor lado, voy a eliminar del dataset las instancias outliers de la variable "age", ya que como se puede ver a continuación es la variable numérica que menos outliers presenta y luego valoro otros tratamientos en el dataset en base a nuevas gráficas boxplots:
+
+age_num_outl=outliers(data_CM_Ori,"age")
+fnlwgt_num_outl=outliers(data_CM_Ori,"fnlwgt")
+edu_num_outl=outliers(data_CM_Ori,"education-num")
+hpw_num_outl=outliers(data_CM_Ori,"hours-per-week")
+
+Var_outl = c("age","fnlwgt","education-num","hours-per-week")
+Perc_outl = c(age_num_outl,fnlwgt_num_outl,edu_num_outl,hpw_num_outl)/dim(data_CM_Ori)[1] * 100
+
+data_CM_outliers = data.frame(Variables = Var_outl, Porcentaje_Outliers = Perc_outl)
+data_CM_outliers_sorted = data_CM_outliers %>%
+  arrange(desc(Porcentaje_Outliers))
+
+data_CM_outliers_sorted %>% kbl(caption = "Conjunto ouliers ordenados") %>% kable_minimal()
+
+#Se procede a la eliminación de los outliers de la variable age:
+
+data_CM_Ori = outliers_univariantes (data_CM_Ori,"age")
+
+#Muestro de nuevo los gráficos boxplots de las variables numéricas:
+
+age_bp <- boxplot_plot(data_CM_Ori, "age")
+fnlwgt_bp <- boxplot_plot(data_CM_Ori, "fnlwgt")
+edu_bp <- boxplot_plot(data_CM_Ori, "education-num")
+hpw_bp <- boxplot_plot(data_CM_Ori, "hours-per-week")
+
+grid.arrange(age_bp,
+             fnlwgt_bp, nrow = 1, ncol=2)
+
+grid.arrange(edu_bp,
+             hpw_bp , nrow = 1, ncol=2)
+
+age_num_outl=outliers(data_CM_Ori,"age")
+fnlwgt_num_outl=outliers(data_CM_Ori,"fnlwgt")
+edu_num_outl=outliers(data_CM_Ori,"education-num")
+hpw_num_outl=outliers(data_CM_Ori,"hours-per-week")
+
+Var_outl = c("age","fnlwgt","education-num","hours-per-week")
+Perc_outl = c(age_num_outl,fnlwgt_num_outl,edu_num_outl,hpw_num_outl)/dim(data_CM_Ori)[1] * 100
+
+data_CM_outliers = data.frame(Variables = Var_outl, Porcentaje_Outliers = Perc_outl)
+data_CM_outliers_sorted = data_CM_outliers %>%
+  arrange(desc(Porcentaje_Outliers))
+
+data_CM_outliers_sorted %>% kbl(caption = "Conjunto ouliers ordenados") %>% kable_minimal()
+
+#Considero que los outliers de la variable "hours-per-week siguen siendo muy representativos, con lo que decido eliminar esta variable del dataset:
+
+data_CM_Ori$`hours-per-week` = NULL
+
+
+#Para acabar con el PREPORCESAMIENTO DE DATOS y dado que que esta base de datos cuenta con muchas variables categóricas, procedo al estudio de las mismas:
+
+x <- inspect_imb(data_CM_Ori)
+show_plot(x)
+
+#En el gráfico anterior se observa que salvo en las variables marital-status, relationship, education y occupatio, en el resto de variables, su nivel mayoritario supera el 50%.
+
+#Recuerdo que aún quedaban datos ausentes en la variable "occupation" por imputar:
+
+summary(data_CM_Ori)
+
+#Al no estar muy definidos los niveles, lo que hago es imputar los valores NAs en la misma proporcion en los que se encuentra cada uno de los catorce niveles dentro la variable "occupation", de modo que:
+
+proportions <- prop.table(table(data_CM_Ori$occupation))
+num_nas <- sum(is.na(data_CM_Ori$occupation))
+nas_to_impute_levels <- round(proportions * num_nas)
+
+#Para que sea igual al número de NAs, sumo 1 al nivel mayoritario:
+
+nas_to_impute_levels[10] = nas_to_impute_levels[10] +1 
+
+imputed_values <- rep(names(nas_to_impute_levels), nas_to_impute_levels)
+
+#Imputo de manera aleatoria gracias a la función sample:
+
+data_CM_Ori$occupation[is.na(data_CM_Ori$occupation)] <- sample(imputed_values, num_nas)
+
+# Por tanto, mi dataset original, queda como sigue:
+
+summary(data_CM_Ori)
+sum(is.na(data_CM_Ori))
+
+```
+
+<h1 style="font-size:25px;"><b> 4.1. CORRESPONDENCIAS MÚLTIPLES - Análisis de correspondencias múltiples </b></h1>
+
+```{r  4.1. CORRESPONDENCIAS MÚLTIPLES - Análisis de correspondencias múltiples}
+
+suppressPackageStartupMessages({
+    library(FactoMineR)
+    library(smacof)
+  })
+#En primer lugar, me gustaria indicar que se solicita llevar a cabo análisis de correspondencia, por lo que se pretende es pasar de un análisis cualitativo de las variables (variables categóricas) a tablas de contingencias (tabla de frecuencias) y buscar relaciones entre los individuos. Busco representar las relaciones entre las variables en un espacio de N dimensiones, mantenerlas y plasmarlas en un plano en 2D o en 3D máximo.
+
+# Como mi dataset tiene más de dos variables, tendremos un análisis de correspondencia múltiple y no simple (para dos variables unicamente).
+
+#Se tiene en que considerar la variable sex como complementaria.
+
+#En primer lugar voy a tomar el dataset con las variables que me pide el enunciado analizar, que serán mis variables activas, de modo que:
+
+df_ACM = data_CM_Ori %>%
+  select(workclass, education, `marital-status`, occupation, race, sex,fnlwgt)
+
+#Para un mejor manejo de los datos, me voy a quedar con las 25 primeras observaciones ordenadas en función de la variable fnlwgt
+
+df_ACM <- df_ACM[order(df_ACM$fnlwgt, decreasing = TRUE), ]
+df_ACM <- head(df_ACM,25)
+df_ACM = df_ACM %>%
+  select(-fnlwgt)
+
+#Para todo lo relacionado con los calculos en un análisis de correspondencias múltiple usaremos el paquete "FactoMineR", por medio de la función MCA(). La variable sex la usaremos como variable complementaria. De modo que:
+
+df_ACM_var_act <- MCA(df_ACM, quali.sup = 6, graph = FALSE)
+
+
+```
+
+<h1 style="font-size:25px;"><b> 4.2. CORRESPONDENCIAS MÚLTIPLES - Análisis gráficos y discusión de los resultados </b></h1>
+
+```{r  4.2. CORRESPONDENCIAS MÚLTIPLES - Análisis gráficos y discusión de los resultados}
+
+# El análisis de estos múltiples resultados, los podemos hacer con las siguientes funciones:
+
+#get_eigenvalue(): Extrae los autovalores/varianza de cada eje.
+#fviz_eig(): Vissualizar los autovalores.
+#get_ca_row(), get_ca_col(): Extraer los resultados de las filas y las columnas.
+#fviz_ca_row(), fviz_ca_col(): Visualizar los resultados de las filas y las columnas.
+#fviz_ca_biplot(): Realiza un biplot de filas y columnas.
+
+# PROCEDIMIENTO
+
+# Procedo al calculo de los autovalores:
+
+autovalores_CM <- get_eigenvalue(df_ACM_var_act)
+autovalores_CM <- data.frame(autovalores_CM)
+
+dim(autovalores_CM)[1]
+
+# Aunque se han hallado 24 dimensiones, estudio cual sería el número apropiado de autovalores a usar:
+
+autovalores_CM$index = c(1:dim(autovalores_CM)[1])
+
+autovalores_CM[c(2,3),3]
+
+# La inercia acumulada explicada es aproximadamente de 21.32% y 30.4% en las dimensiones 2 y 3 respectivamente. Valores muy bajos...  
+
+# Visualizo los porcentajes de inercia explicados para cada dimensión MCA hasta la dimensión 34 - Gráfico de sedimentación..
+
+fviz_screeplot(df_ACM_var_act, addlabels = TRUE, ylim = c(0, 12),ncp = dim(autovalores_CM)[1])
+
+#Represento los datos en un diagrama biplot:
+
+fviz_mca_biplot(
+                df_ACM_var_act, 
+                repel = TRUE,
+                ggtheme = theme_minimal()
+               )
+
+# Lo cierto es que no consigo sacar una conclusión clara de este gráfico, quizás necesite agrupar los niveles de cada variable categórica, en dos o tres niveles máximo.
+
+# Comienzo con la variable workclass:
+
+levels(df_ACM$workclass) 
+
+# Agruparia los niveles en cuatro: 1)Funcionario, 2) Cuenta ajena, 3) Autonomo y 4) Parado. De modo que:
+
+df_ACM <- df_ACM %>%
+  mutate(workclass = case_when(
+    workclass %in% c("Local-gov", "State-gov", "Federal-gov") ~ "Funcionario",
+    workclass %in% c("Private") ~ "Cuenta ajena",
+    workclass %in% c("Self-emp-not-inc", "Self-emp-inc") ~ "Autonomo",
+    workclass %in% c("Without-pay", "Never-worked") ~ "Parado") %>% as.factor())
+
+# Continuo con la variable education:
+
+levels(df_ACM$education) 
+
+# Agruparia los niveles en tres: 1) Colegio, 2) instituto, 3) Post-estudios. De modo que:
+
+df_ACM <- df_ACM %>%
+  mutate(education = case_when(
+    education %in% c("Preschool", "1st-4th", "5th-6th", "7th-8th", "9th", "10th", "11th", "12th", "HS-grad") ~ "Primaria",
+    education %in% c("Prof-school", "Assoc-acdm", "Assoc-voc", "Some-college", "Bachelors") ~ "Secundaria",
+    education %in% c("Masters", "Doctorate") ~ "Post-Education") %>% as.factor())
+
+# Continuo con la variable marital-status:
+
+levels(df_ACM$`marital-status`) 
+
+# Agruparia los niveles en dos: 1) Single y 2) Couple. De modo que:
+
+df_ACM <- df_ACM %>%
+  mutate(`marital-status` = case_when(
+    `marital-status` %in% c("Divorced", "Never-married", "Separated", "Widowed") ~ "Single",
+    `marital-status`  %in% c("Married-AF-spouse", "Married-civ-spouse", "Married-spouse-absent") ~ "Couple") %>% as.factor())
+
+# Continuo con la variable occupation:
+
+levels(df_ACM$occupation) 
+
+# Agruparia los niveles en cuatro: 1) Oficina, 2) Tradicionales, 3) Técnicos y 3) Otros. De modo que:
+
+df_ACM <- df_ACM %>%
+  mutate(occupation = case_when(
+    occupation %in% c("Adm-clerical", "Exec-managerial", "Prof-specialty", "Protective-serv") ~ "Oficina",
+    occupation  %in% c("Armed-Forces", "Farming-fishing", "Handlers-cleaners","Priv-house-serv","Transport-moving") ~ "Tradicionales",
+    occupation  %in% c("Craft-repair", "Machine-op-inspct", "Tech-support") ~ "Técnicos",
+    occupation  %in% c("Other-service", "Sales") ~ "Otros"
+    ) %>% as.factor())
+
+# Las variables race y sex no considero que requieran agrupación. Procedo a ejecutar de nuevo el último gráfico biplot para dar cuenta de las diferencias y ver si soy capaz de llegar a una conclusión:
+
+df_ACM_var_act <- MCA(df_ACM, quali.sup = 6, graph = FALSE)
+
+ fviz_mca_biplot(
+                df_ACM_var_act, 
+                repel = TRUE,
+                ggtheme = theme_minimal()
+               )
+
+# Ahora el mismo gráfico pero solo con las variables:
+
+fviz_mca_var(
+              df_ACM_var_act,
+              repel = TRUE,
+              ggtheme = theme_minimal()
+            )
+
+# Y por último el mismo gráfico pero valorando la calidad de como cada variable está de bien representada en el espacio de las dimensiones seleccionadas.Modalidades en rojo están muy bien representadas, mientras que las en azul están menos representadas.
+
+ fviz_mca_var(
+             df_ACM_var_act, 
+             col.var = "cos2",
+             gradient.cols = c("#00AFBB", "#E7B800", "#FC4E07"),
+             repel = TRUE,
+             ggtheme = theme_minimal()
+ )
+ 
+ 
+#Conclusiones que saco de los gráficos :
+
+# - Puedo sacas grupos de adultos que poseen características parecidas:
+
+# 1er grupo: Adultos con trabajos tradicionales, que dejaron de estudiar en primaria, con trabajos técnicos y de raza negra.
+
+# 2o grupo: Parece que los adultos que trabajan en oficina, suelen ser funcionarios.
+
+# 3er grupo: Adultos de raza blanca, que suelen vivir en pareja y que al menos, tienen estudios de secundaria.
+ 
+# - El nivel funcionario y las razas blaco y negro, se encuentra bien representadas. Por el contrario, el nivel "Técnico" no se encuentra muy bien representado.
+ 
+# En cuanto a la calidad, voy a confimar los puntos comentados arriba con este diagrama:
+ 
+ fviz_cos2(df_ACM_var_act, choice = "var", axes = 1:2)
+
+# Ahora voy a ver que columnas son las que más contribuyen al modelo:
+
+fviz_mca_var(
+              df_ACM_var_act, 
+              choice = "mca.cor",
+              repel = TRUE,
+              ggtheme = theme_minimal()
+             )
+
+#Las variables que más contribuyen al modelo, por lo que se puede apreciar del gráfico, parece ser la raza, por estar más alejada del centro de masa. Por el mismo motivo, el sexo influye poco.
+
+# Ahora voy a ver las coordenadas que tiene cada uno de los niveles de todas las variables en cada dimensión:
+
+var <- get_mca_var(df_ACM_var_act)
+var_print= round(var$coord, 2)
+var_print %>% kbl(caption = "Niveles native-country") %>% kable_minimal()
+
+# A continuación, presento unos gráficos donde se muestra la importancia que tiene cada variable en cada una de las dimensiones
+
+fviz_contrib(df_ACM_var_act, choice = "var", axes = 1, top = 15)
+fviz_contrib(df_ACM_var_act, choice = "var", axes = 2, top = 15)
+fviz_contrib(df_ACM_var_act, choice = "var", axes = 1:2, top = 15)
+
+fviz_mca_var(
+            df_ACM_var_act, 
+            col.var = "contrib",
+            gradient.cols = c("#00AFBB", "#E7B800", "#FC4E07"),
+            repel = TRUE,
+            ggtheme = theme_minimal()
+           )
+
+#Destaca considerablemente, el nivel "Funcionario" que tiene  un gran peso en la dimensión 2.
+
+# Ahora paso a analizar los indviduos:
+
+ind <- get_mca_ind(df_ACM_var_act) 
+
+# Coordenadas de los individuos
+head(ind$coord)
+
+# Calidad de la Representación de los individuos
+head(ind$cos2) 
+
+# Conribuciónde los individuos
+head(ind$contrib)
+
+#Calidad de cada indviduo:
+
+fviz_mca_ind(
+            df_ACM_var_act, 
+            col.ind = "cos2",
+            gradient.cols = c("#00AFBB", "#E7B800", "#FC4E07"),
+            repel = TRUE,
+            ggtheme = theme_minimal()
+           )
+
+fviz_cos2(df_ACM_var_act, choice = "ind", axes = 1:2, top = 10)
+
+# Los individuos 11, 23 y 25 parecen estar bien representados en el plano
+
+# Agrupar individuos por grupo. Voy a colorear los puntos en función del tipo de trabajo:
+
+fviz_mca_ind(
+             df_ACM_var_act,
+             label = "none",                   
+             habillage = "education",           
+             palette = c("#00AFBB", "#E7B800"),
+             addEllipses = TRUE, 
+             ellipse.type = "confidence", 
+             ggtheme = theme_minimal()
+            )
+
+#Se distinguen claramente dos zonas para los individuos que se quedaron en primaria y los individuos que alcanzaron la secundaria.
+
+# Por último trabajo con elementos suplementarios. Monto el nuevo dataframe para datos suplementarios:
+
+df_ACM_sup = data_CM_Ori %>%
+  select(workclass, education, `marital-status`, occupation, race, sex,fnlwgt,age,relationship)
+
+df_ACM_sup <- df_ACM_sup[order(df_ACM_sup$fnlwgt, decreasing = TRUE), ]
+df_ACM_sup <- head(df_ACM_sup,28)
+df_ACM_sup = df_ACM_sup %>%
+  select(-fnlwgt)
+
+df_ACM_sup <- df_ACM_sup %>%
+  mutate(workclass = case_when(
+    workclass %in% c("Local-gov", "State-gov", "Federal-gov") ~ "Funcionario",
+    workclass %in% c("Private") ~ "Cuenta ajena",
+    workclass %in% c("Self-emp-not-inc", "Self-emp-inc") ~ "Autonomo",
+    workclass %in% c("Without-pay", "Never-worked") ~ "Parado") %>% as.factor())
+
+df_ACM_sup <- df_ACM_sup %>%
+  mutate(education = case_when(
+    education %in% c("Preschool", "1st-4th", "5th-6th", "7th-8th", "9th", "10th", "11th", "12th", "HS-grad") ~ "Primaria",
+    education %in% c("Prof-school", "Assoc-acdm", "Assoc-voc", "Some-college", "Bachelors") ~ "Secundaria",
+    education %in% c("Masters", "Doctorate") ~ "Post-Education") %>% as.factor())
+
+
+df_ACM_sup <- df_ACM_sup %>%
+  mutate(`marital-status` = case_when(
+    `marital-status` %in% c("Divorced", "Never-married", "Separated", "Widowed") ~ "Single",
+    `marital-status`  %in% c("Married-AF-spouse", "Married-civ-spouse", "Married-spouse-absent") ~ "Couple") %>% as.factor())
+
+
+df_ACM_sup <- df_ACM_sup %>%
+  mutate(occupation = case_when(
+    occupation %in% c("Adm-clerical", "Exec-managerial", "Prof-specialty", "Protective-serv") ~ "Oficina",
+    occupation  %in% c("Armed-Forces", "Farming-fishing", "Handlers-cleaners","Priv-house-serv","Transport-moving") ~ "Tradicionales",
+    occupation  %in% c("Craft-repair", "Machine-op-inspct", "Tech-support") ~ "Técnicos",
+    occupation  %in% c("Other-service", "Sales") ~ "Otros"
+    ) %>% as.factor())
+
+df_ACM_var_sup <- MCA( 
+                df_ACM_sup,
+                ind.sup = 26:28, 
+                quanti.sup = 7, 
+                quali.sup = c(6,8), 
+                graph = FALSE
+               )
+
+fviz_mca_biplot(
+                 df_ACM_var_sup,
+                 repel   = TRUE,
+                 ggtheme = theme_minimal()
+               )
+
+fviz_mca_var(
+              df_ACM_var_sup,
+              repel  = TRUE,
+              ggtheme = theme_minimal()
+            )
+
+#En verde me representa las variables suplementarias y me muestra en que zona del plano quedarían con respecto al modelo anterior.
+
+#Otro gráfico que me va a ayudar a ubicar las variables suplementarias:
+
+fviz_mca_var(
+              df_ACM_var_sup,
+              choice = "mca.cor",
+              repel  = TRUE
+            )
+
+#Observo que la variable "age" se comporta de una manera algo similar a "marital-status" y la variable "relationship" a la variable "race"
+
+# Analizo cuanto de lejos se encuentra la variable numérica suplementaria que he incluido en el análsisi para ver cuanta afección ejerce sobre las dimensiones:
+
+fviz_mca_var(
+              df_ACM_var_sup,
+              choice = "quanti.sup",
+              ggtheme = theme_minimal()
+            )
+
+# Y ya por último represento en el plano los individuos suplementarios con respecto a los originales del modelo:
+
+fviz_mca_ind(
+              df_ACM_var_sup,
+              label = "ind.sup",
+              ggtheme = theme_minimal()
+            )
+
+fviz_mca_ind(df_ACM_var_sup,
+             label = "none",                  
+             habillage = "education",          
+             palette = c("#00AFBB", "#E7B800"), 
+             addEllipses = TRUE,               
+             ellipse.type = "confidence",      
+             ggtheme = theme_minimal(),        
+             invisible = "quali.sup") 
+
+#Parece que el individuo 26 tiene una educación de primaria al encontrarse dentro del área de confianza de este nivel.
+
+df_ACM_sup$education[26]
+
+#Se corrobora lo señalado arriba.
+
+```
+
+<h1 style="font-size:30px;"><b> EJERCICIO 5 </b></h1>
+
+<h1 style="font-size:25px;"><b> 5.1. ESCALONAMIENTO MULTIDIMENSIONAL - Selección de variables y ejecución escalonamiento </b></h1>
+
+```{r 5.1. ESCALONAMIENTO MULTIDIMENSIONAL - Selección de variables y ejecución escalonamiento}
+
+#Antes de comenzar el ejercicio, quisiera introducir los métodos de escalonamiento multidimensional con los que trabajaré a continuación. Básicamente, estos métodos se resumen en los siguientes puntos:
+
+# El objetivo del escalonamiento multidimensional primordialmente es el de REDUCIR LAS DIMENSIONES de la representación de los datos para poder viualizar relaciones entre las variables de una base de datos.
+# Para reducir estas dimensiones, trataré de mantener las relaciones que las variables tienen las unas con las otras en un espacio dimensional N.
+# Uno de los puntos más importantes en los que se basan ALGUNOS DE ESTOS MÉTODOS es que todo se lleva a cabo por medio de una matriz de distancias --> Principalmente, distancias euclideas.
+
+#Ahora sí, pasamos a la resolución del ejercicio:
+
+# Este primer apartado requiere dos cosas: 1) seleccionar las variables necesarias (por su tipo) y 2) realizar el escalonamiento multidimensional
+
+#Rescato el dataframe data_CM_Ori y agrupo los niveles de ciertas variabels como he hecho en anteriores ocasiones:
+
+df_EM_ori = data_CM_Ori
+
+df_EM_ori <- df_EM_ori %>%
+  mutate(workclass = case_when(
+    workclass %in% c("Local-gov", "State-gov", "Federal-gov") ~ "Funcionario",
+    workclass %in% c("Private") ~ "Cuenta ajena",
+    workclass %in% c("Self-emp-not-inc", "Self-emp-inc") ~ "Autonomo",
+    workclass %in% c("Without-pay", "Never-worked") ~ "Parado") %>% as.factor())
+
+df_EM_ori <- df_EM_ori %>%
+  mutate(education = case_when(
+    education %in% c("Preschool", "1st-4th", "5th-6th", "7th-8th", "9th", "10th", "11th", "12th", "HS-grad") ~ "Primaria",
+    education %in% c("Prof-school", "Assoc-acdm", "Assoc-voc", "Some-college", "Bachelors") ~ "Secundaria",
+    education %in% c("Masters", "Doctorate") ~ "Post-Education") %>% as.factor())
+
+
+df_EM_ori <- df_EM_ori %>%
+  mutate(`marital-status` = case_when(
+    `marital-status` %in% c("Divorced", "Never-married", "Separated", "Widowed") ~ "Single",
+    `marital-status`  %in% c("Married-AF-spouse", "Married-civ-spouse", "Married-spouse-absent") ~ "Couple") %>% as.factor())
+
+
+df_EM_ori <- df_EM_ori %>%
+  mutate(occupation = case_when(
+    occupation %in% c("Adm-clerical", "Exec-managerial", "Prof-specialty", "Protective-serv") ~ "Oficina",
+    occupation  %in% c("Armed-Forces", "Farming-fishing", "Handlers-cleaners","Priv-house-serv","Transport-moving") ~ "Tradicionales",
+    occupation  %in% c("Craft-repair", "Machine-op-inspct", "Tech-support") ~ "Técnicos",
+    occupation  %in% c("Other-service", "Sales") ~ "Otros"
+    ) %>% as.factor())
+
+# Para hacer el escalonamiento multidimensional, transformaré el dataset en una tabla de frecuencias en base a los paises nativos de cada individuo. En las columnas meteré todos los niveles de las variables categóricas, de modo que:
+
+# Primero elimino todas las variables numéricas y me quedo solo con los factores:
+
+Cat_EM <- sapply(df_EM_ori, is.factor)
+df_EM_ori = df_EM_ori[,..Cat_EM]
+
+df_EM_ori <- rename(df_EM_ori, marital_status = 'marital-status')
+df_EM_ori <- rename(df_EM_ori, native_country = 'native-country')
+
+#Tabla de frequencias:
+
+# Variable para las filas
+var_filas <- "native_country"
+
+# Variables para las columnas
+vars_columnas <- c("workclass", "education", "marital_status", "occupation", "relationship", "race", "sex", "income")
+
+# Verifico que todas las variables existen en el dataframe
+all_vars <- c(var_filas, vars_columnas)
+if(!all(all_vars %in% names(df_EM_ori))) {
+  missing_vars <- all_vars[!all_vars %in% names(df_EM_ori)]
+  stop(paste("Las siguientes variables no existen en el dataframe:", paste(missing_vars, collapse = ", ")))
+}
+
+# Creo una lista para almacenar las tablas de frecuencias
+lista_frecuencias <- lapply(vars_columnas, function(var_columna) {
+  calcular_frecuencias(df_EM_ori, var_filas, var_columna)
+})
+
+# Uno todas las tablas de frecuencias por la columna de filas
+tabla_frecuencias <- reduce(lista_frecuencias, full_join, by = var_filas)
+
+df_EM_freq = tabla_frecuencias
+head(df_EM_freq)
+row.names(df_EM_freq)=df_EM_freq$native_country
+
+# Una vez tengo ya mi dataset preparado (df_EM_freq) procedo a realizar el escalonamiento multidimensional:
+
+# Cálculo MDS (escalonamiento multidimensional métrico o clásico)
+
+mds_metric <- df_EM_freq %>%
+           dist() %>%          
+           cmdscale() %>%
+           as.data.frame() %>%
+           rownames_to_column( var = "native_country") %>%
+           rename(Dim_1 = V1, Dim_2 = V2) %>%
+           as.data.frame()
+
+# Esta función me halla las coordenadas en dos dimensiones (Dim_1 y Dim_2) para cada fila del dataframe
+           
+# Represento el modelo anterior por medio de un diagrama de dispersion:
+
+ggscatter(mds_metric, x = "Dim_1", y = "Dim_2", 
+          label = "native_country",
+          size = 1,
+          repel = TRUE)
+
+#Se observa que, salvo México como Estados Unidos, que son los paises mayoritarios en el dataset, el resto de paises se encuentran muy próximos entre sí en el plano, por lo que, según este método, la reducción sería:
+
+# Grupo 1: United-States
+# Grupo 2: Mexico
+# Grupo 3: El resto de paises.
+
+
+```
+
+<h1 style="font-size:25px;"><b> 5.2. ESCALONAMIENTO MULTIDIMENSIONAL - Aproximaciones de reducción de dimensiones </b></h1>
+
+```{r 5.2. ESCALONAMIENTO MULTIDIMENSIONAL - Aproximaciones de reducción de dimensiones}
+
+# Se requiere en este apartado, usar diferentes métodos que me permitan reducir las dimensiones de mi dataset:
+
+# K-MEANS CLUSTERING
+
+# Comienzo con el K-MEANS CLUSTERING por medio de la coordenadas con las que he proyectado los datos anteriormente en un plano de dos dimensiones. Considero, 3 clusters para el modelo, para asemejarlo y porder compararlo al método anterior (vimos que se separa en 3 grupos). Me va a dar como resultado un vector (llamado por mí clust_EM) que me indica el cluster al que va a pertenecer cada observación:
+
+clust_EM <- kmeans(mds_metric[, c(2,3)], 3)$cluster %>%
+              as.factor()
+
+# Incluyo el vector "clust_EM" en la matriz de coordenadas anteriormente definida:
+
+mds_metric <- mds_metric %>%
+  mutate(groups = clust_EM)
+
+# Represento los resultados con un diagrama de dispersión:
+
+ggscatter(
+          mds_metric, 
+          x = "Dim_1", 
+          y = "Dim_2", 
+          label = "native_country",
+          color = "groups",
+          palette = "jco",
+          size = 1, 
+          ellipse = TRUE,
+          ellipse.type = "convex",
+          repel = TRUE
+         )
+
+# Entre que la mayor parte de las filas se encuentran muy próximas en la gráfica y que México y United-States representan un grupo por ellos mismos debido a su representatividad en la base de datos, en el gráfico no se aprecían las elipses. No osbtante, por la diferencia de color, se puede apreciar claramente la diferenciación de los grupos.
+
+# Por "rizar un poco el rizo", voy hacer dos análisis con dos bases de datos distitnas por cada método: 1) Para el primer análisis usaré la base de datos original, es decir, la usada hasta ahora y 2) para el segundo grupo eliminaré las filas correspondientes a "México" y United-States", de modo que:
+
+df_EM_freq_woM_woUSA = df_EM_freq
+df_EM_freq_woM_woUSA <- subset(df_EM_freq_woM_woUSA, !(native_country %in% c("Mexico", "United-States")))
+row.names(df_EM_freq_woM_woUSA)=df_EM_freq_woM_woUSA$native_country
+
+# Método clásico o métrico
+
+mds_metric_woM_woUSA <- df_EM_freq_woM_woUSA %>%
+           dist() %>%          
+           cmdscale() %>%
+           as.data.frame() %>%
+           rownames_to_column( var = "native_country") %>%
+           rename(Dim_1 = V1, Dim_2 = V2) %>%
+           as.data.frame()
+
+ggscatter(mds_metric_woM_woUSA, x = "Dim_1", y = "Dim_2", 
+          label = "native_country",
+          size = 1,
+          repel = TRUE)
+
+# K-means clustering. Esta vez, voy a considerar 4 clusters
+
+clust_EM_woM_woUSA <- kmeans(mds_metric_woM_woUSA[, c(2,3)], 4)$cluster %>%
+              as.factor()
+
+mds_metric_woM_woUSA <- mds_metric_woM_woUSA %>%
+  mutate(groups = clust_EM_woM_woUSA)
+
+ggscatter(
+          mds_metric_woM_woUSA, 
+          x = "Dim_1", 
+          y = "Dim_2", 
+          label = "native_country",
+          color = "groups",
+          palette = "jco",
+          size = 1, 
+          ellipse = TRUE,
+          ellipse.type = "convex",
+          repel = TRUE
+         )
+
+# Una vez eliminados, los paises de México y USA, soy capaz de analizar los paises minoritarios de la base de datos.
+
+# Como conclusión principal, destaco la formación de un cluster independiente del pais filipinas.
+
+# ESCALADO NO-MÉTRICO:
+
+# Pasamos un escalado no-métrico ahora, considerando las dos bases de datos:
+
+mds_iso <- df_EM_freq %>%
+          dist() %>%          
+          isoMDS() %>%
+          .$points %>%
+          as_tibble() %>%
+          rename(Dim_1 = V1, Dim_2 = V2) %>%
+          as.data.frame()
+
+mds_iso_woM_woUSA <- df_EM_freq_woM_woUSA %>%
+          dist() %>%          
+          isoMDS() %>%
+          .$points %>%
+          as_tibble() %>%
+          rename(Dim_1 = V1, Dim_2 = V2) %>%
+          as.data.frame()
+
+# Base de datos original:
+
+ggscatter(
+           mds_iso, 
+           x = "Dim_1", 
+           y = "Dim_2", 
+           label = rownames(df_EM_freq),
+           size = 1,
+           repel = TRUE
+         )
+
+# Base de datos sin México ni USA:
+
+ggscatter(
+           mds_iso_woM_woUSA, 
+           x = "Dim_1", 
+           y = "Dim_2", 
+           label = rownames(df_EM_freq_woM_woUSA),
+           size = 1,
+           repel = TRUE
+         )
+
+# No aprecio muchas diferencia con respecto a los otros dos métodos en ninguna de las dos bases de datos:
+
+# ESCALADO SAMMON:
+
+mds_sammon <- df_EM_freq %>%
+         dist() %>%          
+         sammon() %>%
+         .$points %>%
+         as_tibble() %>%
+         rename(Dim_1 = V1, Dim_2 = V2) %>%
+         as.data.frame()
+
+mds_sammon_woM_woUSA <- df_EM_freq_woM_woUSA %>%
+  dist() %>%
+  sammon() %>%
+  .$points %>%
+  as_tibble() %>%
+  rename(Dim_1 = V1, Dim_2 = V2) %>%
+  as.data.frame()
+
+ggscatter(
+          mds_sammon, 
+          x = "Dim_1", 
+          y = "Dim_2", 
+          label = rownames(df_EM_freq),
+          size = 1,
+          repel = TRUE
+         )
+
+ggscatter(
+          mds_sammon_woM_woUSA, 
+          x = "Dim_1", 
+          y = "Dim_2", 
+          label = rownames(df_EM_freq_woM_woUSA),
+          size = 1,
+          repel = TRUE
+         )
+
+# En este método, la principal diferencia que observo es con respecto al pais nativo de México, cuyas distancias en el plano bi-dimensional se han estrachado con respecto al resto de paises minoritarios.
+
+# Analicemos ahora las variables de los datasets:
+
+# Correlaciones de las variables numéricas con Escalado-Métrico:
+
+#Elimino la variable categórica:
+
+df_EM_freq_cor = df_EM_freq %>% select (-native_country)
+
+res.cor <- cor(df_EM_freq_cor, method = "spearman")
+
+mds.cor <- (1 - res.cor) %>%
+              cmdscale() %>%
+              as_tibble() %>%
+              rename(Dim_1 = V1, Dim_2 = V2)
+
+ggscatter(
+          mds.cor, 
+          x = "Dim_1",
+          y = "Dim_2", 
+          size = 1,
+          label = colnames(res.cor),
+          repel = TRUE
+         )
+
+df_EM_freq_cor_woM_woUSA = df_EM_freq_woM_woUSA %>% select (-native_country)
+
+res.cor <- cor(df_EM_freq_cor_woM_woUSA, method = "spearman")
+
+mds.cor <- (1 - res.cor) %>%
+              cmdscale() %>%
+              as_tibble() %>%
+              rename(Dim_1 = V1, Dim_2 = V2)
+
+ggscatter(
+          mds.cor, 
+          x = "Dim_1",
+          y = "Dim_2", 
+          size = 1,
+          label = colnames(res.cor),
+          repel = TRUE
+         )
+
+# Destaco la gran proximidad, en los dos diagramas de dispersión, que hay entre los niveles "Pos-Education", "Autonomo" y "large" (income)
+
+# METODOS TSNE:
+
+#Busco que las distribuciones en N dimensiones me lo refleje en el plano, sin tener en cuenta las distancias. Usa la distribución t-Student:
+
+tSNE_fit <- df_EM_freq %>%
+  as.data.frame() %>%
+  rownames_to_column( var = "native_country_2") %>%
+  as.data.frame() %>%
+  poorman::select(where(is.numeric)) %>%
+  scale() %>%
+  Rtsne( perplexity = 5)
+
+tSNE_df <- tSNE_fit$Y %>% 
+  as.data.frame() %>%
+  rename(tSNE_1 = "V1",
+         tSNE_2 = "V2") %>%
+  mutate(native_country_2 = rownames(df_EM_freq)) %>%
+  as.data.frame()
+
+ggscatter(
+          tSNE_df, 
+          x = "tSNE_1",
+          y = "tSNE_2", 
+          size = 1,
+          label = "native_country_2",
+          repel = TRUE
+         )
+
+tSNE_fit_woM_woUSA <- df_EM_freq_woM_woUSA %>%
+  as.data.frame() %>%
+  rownames_to_column( var = "native_country_2") %>%
+  as.data.frame() %>%
+  poorman::select(where(is.numeric)) %>%
+  scale() %>%
+  Rtsne( perplexity = 5)
+
+tSNE_df_woM_woUSA <- tSNE_fit_woM_woUSA$Y %>% 
+  as.data.frame() %>%
+  rename(tSNE_1 = "V1",
+         tSNE_2 = "V2") %>%
+  mutate(native_country_2 = rownames(df_EM_freq_woM_woUSA)) %>%
+  as.data.frame()
+
+ggscatter(
+          tSNE_df_woM_woUSA, 
+          x = "tSNE_1",
+          y = "tSNE_2", 
+          size = 1,
+          label = "native_country_2",
+          repel = TRUE
+         )
+
+# Este método parece que trata de agrupar de manera más clara cada uno de los paises nativos. Sobretodo, en el primer gráfico se observa como todos los paises asiáticos estan agrupados en el plano, de manera clara. Eso sí, no se respeta distancias ninguna.
+
+# METODOS UMAP:
+
+#Vamos a pasar al método UMAP, que no deja de ser una mejora del método anterior:
+
+umap_fit <- df_EM_freq %>%
+  as.data.frame() %>%
+  rownames_to_column( var = "native_country_2") %>%
+  as_tibble() %>%
+  poorman::select(where(is.numeric)) %>%
+  scale() %>%
+  umap() 
+
+class(umap_fit)
+
+umap_df <- data.frame(
+  umap_1 = umap_fit$layout[,1],
+  umap_2 = umap_fit$layout[,2],
+  native_country_2 = rownames(df_EM_freq)
+)
+
+ggscatter(
+          umap_df, 
+          x = "umap_1",
+          y = "umap_2", 
+          size = 1,
+          label = "native_country_2",
+          repel = TRUE
+         )
+
+umap_fit_woM_woUSA <- df_EM_freq_woM_woUSA %>%
+  as.data.frame() %>%
+  rownames_to_column( var = "native_country_2") %>%
+  as_tibble() %>%
+  poorman::select(where(is.numeric)) %>%
+  scale() %>%
+  umap() 
+
+class(umap_fit_woM_woUSA)
+
+umap_df_woM_woUSA <- data.frame(
+  umap_1 = umap_fit_woM_woUSA$layout[,1],
+  umap_2 = umap_fit_woM_woUSA$layout[,2],
+  native_country_2 = rownames(df_EM_freq_woM_woUSA)
+)
+
+ggscatter(
+          umap_df_woM_woUSA, 
+          x = "umap_1",
+          y = "umap_2", 
+          size = 1,
+          label = "native_country_2",
+          repel = TRUE
+         )
+
+# Los resultados que nos proporciona este método están mejorados con respecto al método TSNE, pero sigue sin usar las distancias, con lo que no es igual de precisa que los métodos que estudiabamos incialmente.
+
+```
+
+<h1 style="font-size:25px;"><b> 5.3. ESCALONAMIENTO MULTIDIMENSIONAL - Discuta y justifique los resultados </b></h1>
+
+```{r 5.3. ESCALONAMIENTO MULTIDIMENSIONAL - Discuta y justifique los resultados}
+
+# Como comentaba al inicio, el objeto de estos métodos es el de reducir las dimensiones del plano donde se representan mis datos para poder apreciar mejor las relaciones entre las variables.
+
+# En cuanto a las filas, en base a lo observado y comentado en los apartados anteriores, se puede hacer una agrupación clara de los paises nativos de los individuos, debido a las relaciones que presentan, de la sigueinte manera:
+
+# Grupo 1: United-Stated
+# Grupo 2: México
+# Grupo 3: Paises asíaticos (China, South, Philippines, India, Vietnam, Taiwan, Japan, Thailand, Cambodia, Hong y Laos)
+# Grupo 4: El resto de paises.
+
+# Me llama la atención, como el nivel "Philippines" se encontraba "aislado" en el método métrico y sin embargo, cuando se aplican los métodos "TSNE" y "UMAP" este pais se encuentra agrupado con todos los paises asiáticos, lo cual, me hace pensar, que en este caso, los métodos "TSNE" y "UMAP", donde no se tienen en cuenta las distancias, son más fiables.
+
+# En cuanto a las columnas, se observa las siguientes conclusiones:
+
+# Los individuos con altos estudios, autonomos e ingrresos altos, se suelen situar en el mismo area del plano.
+# En línea con lo de arroba, los individuos, Asíaticos, suelen estar aislados en el plano e ir un poco más independientes del resto.
+
+```
+
+<h1 style="font-size:25px;"><b> 6.1. CORRELACIÓN CANÓNICA - Carga de datos </b></h1>
+
+```{r 6.1. CORRELACIÓN CANÓNICA - Carga de datos}
+
+df_CC_WQ_Blancos <- read.csv("winequality-white.csv", sep=";")
+head(df_CC_WQ_Blancos)
+
+
+df_CC_WQ_Tintos <- read.csv("winequality-red.csv", sep=";")
+head(df_CC_WQ_Tintos)
+
+str(df_CC_WQ_Blancos) 
+str(df_CC_WQ_Tintos)
+
+#Se comprueba que ambas bases de datos cuentan con las mismas variables y que no se aprecia problemas de órdenes de magnitud entre valores de las mismas variables en ambas bases de datos.
+
+# Se procede a la inclusión de una variable en ambas bases de datos que sea capaz de distinguir entre vinos blancos y tintos:
+
+df_CC_WQ_Blancos = df_CC_WQ_Blancos %>% mutate(Tipo = "Blanco")
+df_CC_WQ_Tintos = df_CC_WQ_Tintos %>% mutate(Tipo = "Tinto")
+
+# Combinación de ambos dataframes:
+
+df_CC_WQ_Vinos = rbind(df_CC_WQ_Blancos,df_CC_WQ_Tintos)
+str(df_CC_WQ_Vinos)
+
+# Se observa que casi todas las variables son numéricas (o enteras en el caso de "quality). Solo exite una variable tipo caracter que es la que he añadido con el tipo de vino.
+
+#Se comprueba que no hay datos ausentes:
+
+sum(is.na(df_CC_WQ_Vinos))
+
+# Pasamos a ver si existen instancias duplicadas, y si existen, se eliminan
+
+df_CC_WQ_Vinos <- eliminar_duplicados(df_CC_WQ_Vinos)
+nrow(df_CC_WQ_Vinos)
+
+# Quedan eliminadas todas las instancias repetidas, las cuales se observa que que eran más de 1000.
+
+# Analizo la correlación entre las variables:
+
+analyze_correlation (df_CC_WQ_Vinos)
+
+#Se aprecia correlación entre las variables: 1) free.sulfur.dioxide y total.sulfur.dioxide, 2) alcohol y density y 3) residual.sugar y density
+
+#La alta correlación entre free.sulfur.dioxide y total.sulfur.dioxide ,y que por el nombre de las variables me hace pensar que duplican la información, me hace pensar si no sería conveniente elimnar una de ellas. Elimino free.sulfur.dioxide de la base de datos:
+
+df_CC_WQ_Vinos$free.sulfur.dioxide = NULL
+
+# Analizo si existen outliers entre las variables numéricas continuas por medio de diagrama de cajas:
+
+aci_bp <- boxplot_plot(df_CC_WQ_Vinos, "fixed.acidity")
+vol_aci_bp <- boxplot_plot(df_CC_WQ_Vinos, "volatile.acidity")
+cit_bp <- boxplot_plot(df_CC_WQ_Vinos, "citric.acid")
+res_sug_bp <- boxplot_plot(df_CC_WQ_Vinos, "residual.sugar")
+chlo_bp <- boxplot_plot(df_CC_WQ_Vinos, "chlorides")
+T_sd_bp <- boxplot_plot(df_CC_WQ_Vinos, "total.sulfur.dioxide")
+dens_bp <- boxplot_plot(df_CC_WQ_Vinos, "density")
+pH_bp <- boxplot_plot(df_CC_WQ_Vinos, "pH")
+sulp_bp <- boxplot_plot(df_CC_WQ_Vinos, "sulphates")
+alcohol_bp <- boxplot_plot(df_CC_WQ_Vinos, "alcohol")
+
+grid.arrange(aci_bp,
+             vol_aci_bp, cit_bp, 
+             res_sug_bp, nrow = 2, ncol=2)
+
+grid.arrange(chlo_bp,
+             T_sd_bp, dens_bp, 
+             pH_bp, nrow = 2, ncol=2)
+
+grid.arrange(sulp_bp,
+             alcohol_bp, nrow = 2, ncol=1)
+
+# Se aprecian grandes ouliers en la variable "chlorides". Elimino sus outliers y vuelvo a analizar:
+
+df_CC_WQ_Vinos_woOut = outliers_univariantes (df_CC_WQ_Vinos,"chlorides")
+
+aci_bp_woOut <- boxplot_plot(df_CC_WQ_Vinos_woOut, "fixed.acidity")
+vol_aci_bp_woOut <- boxplot_plot(df_CC_WQ_Vinos_woOut, "volatile.acidity")
+cit_bp_woOut <- boxplot_plot(df_CC_WQ_Vinos_woOut, "citric.acid")
+res_sug_bp_woOut <- boxplot_plot(df_CC_WQ_Vinos_woOut, "residual.sugar")
+chlo_bp_woOut <- boxplot_plot(df_CC_WQ_Vinos_woOut, "chlorides")
+T_sd_bp_woOut <- boxplot_plot(df_CC_WQ_Vinos_woOut, "total.sulfur.dioxide")
+dens_bp_woOut <- boxplot_plot(df_CC_WQ_Vinos_woOut, "density")
+pH_bp_woOut <- boxplot_plot(df_CC_WQ_Vinos_woOut, "pH")
+sulp_bp_woOut <- boxplot_plot(df_CC_WQ_Vinos_woOut, "sulphates")
+alcohol_bp_woOut <- boxplot_plot(df_CC_WQ_Vinos_woOut, "alcohol")
+
+grid.arrange(aci_bp_woOut,
+             vol_aci_bp_woOut, cit_bp_woOut, 
+             res_sug_bp_woOut, nrow = 2, ncol=2)
+
+grid.arrange(chlo_bp_woOut,
+             T_sd_bp_woOut, dens_bp_woOut, 
+             pH_bp_woOut, nrow = 2, ncol=2)
+
+grid.arrange(sulp_bp_woOut,
+             alcohol_bp_woOut, nrow = 2, ncol=1)
+
+# Analizo cual es la variable que presenta mayor número de outliers:
+
+aci_num_outl=outliers(df_CC_WQ_Vinos_woOut,"fixed.acidity")
+vol_num_outl=outliers(df_CC_WQ_Vinos_woOut,"volatile.acidity")
+cit_num_outl=outliers(df_CC_WQ_Vinos_woOut,"citric.acid")
+res_sug_num_outl=outliers(df_CC_WQ_Vinos_woOut,"residual.sugar")
+chlo_num_outl=outliers(df_CC_WQ_Vinos_woOut,"chlorides")
+T_sd_num_outl=outliers(df_CC_WQ_Vinos_woOut,"total.sulfur.dioxide")
+dens_num_outl=outliers(df_CC_WQ_Vinos_woOut,"density")
+pH_num_outl=outliers(df_CC_WQ_Vinos_woOut,"pH")
+sulp_num_outl=outliers(df_CC_WQ_Vinos_woOut,"sulphates")
+alcohol_num_outl=outliers(df_CC_WQ_Vinos_woOut,"alcohol")
+
+Var_outl = c("fixed.acidity","volatile.acidity","citric.acid","residual.sugar","chlorides","total.sulfur.dioxide","density","pH","sulphates","alcohol")
+Perc_outl = c(aci_num_outl,vol_num_outl,cit_num_outl,res_sug_num_outl,chlo_num_outl,T_sd_num_outl,dens_num_outl,pH_num_outl,sulp_num_outl,alcohol_num_outl)/dim(df_CC_WQ_Vinos_woOut)[1] * 100
+
+data_CC_WQ_Vinos_outliers = data.frame(Variables = Var_outl, Porcentaje_Outliers = Perc_outl)
+data_CC_WQ_Vinos_outliers_sorted = data_CC_WQ_Vinos_outliers %>%
+  arrange(desc(Porcentaje_Outliers))
+
+data_CC_WQ_Vinos_outliers_sorted %>% kbl(caption = "Conjunto ouliers ordenados") %>% kable_minimal()
+
+# Se observa que existen varias variables con outliers por encima del 5%. Se procede a eliminar los outliers de la variable "citric.acid" que es la que más outliers tiene:
+
+df_CC_WQ_Vinos_woOut_2 = outliers_univariantes (df_CC_WQ_Vinos_woOut,"citric.acid")
+
+aci_bp_woOut_2 <- boxplot_plot(df_CC_WQ_Vinos_woOut_2, "fixed.acidity")
+vol_aci_bp_woOut_2 <- boxplot_plot(df_CC_WQ_Vinos_woOut_2, "volatile.acidity")
+cit_bp_woOut_2 <- boxplot_plot(df_CC_WQ_Vinos_woOut_2, "citric.acid")
+res_sug_bp_woOut_2 <- boxplot_plot(df_CC_WQ_Vinos_woOut_2, "residual.sugar")
+chlo_bp_woOut_2 <- boxplot_plot(df_CC_WQ_Vinos_woOut_2, "chlorides")
+T_sd_bp_woOut_2 <- boxplot_plot(df_CC_WQ_Vinos_woOut_2, "total.sulfur.dioxide")
+dens_bp_woOut_2 <- boxplot_plot(df_CC_WQ_Vinos_woOut_2, "density")
+pH_bp_woOut_2 <- boxplot_plot(df_CC_WQ_Vinos_woOut_2, "pH")
+sulp_bp_woOut_2 <- boxplot_plot(df_CC_WQ_Vinos_woOut_2, "sulphates")
+alcohol_bp_woOut_2 <- boxplot_plot(df_CC_WQ_Vinos_woOut_2, "alcohol")
+
+grid.arrange(aci_bp_woOut_2,
+             vol_aci_bp_woOut_2, cit_bp_woOut_2, 
+             res_sug_bp_woOut_2, nrow = 2, ncol=2)
+
+grid.arrange(chlo_bp_woOut_2,
+             T_sd_bp_woOut_2, dens_bp_woOut_2, 
+             pH_bp_woOut_2, nrow = 2, ncol=2)
+
+grid.arrange(sulp_bp_woOut_2,
+             alcohol_bp_woOut_2, nrow = 2, ncol=1)
+
+aci_num_outl=outliers(df_CC_WQ_Vinos_woOut_2,"fixed.acidity")
+vol_num_outl=outliers(df_CC_WQ_Vinos_woOut_2,"volatile.acidity")
+cit_num_outl=outliers(df_CC_WQ_Vinos_woOut_2,"citric.acid")
+res_sug_num_outl=outliers(df_CC_WQ_Vinos_woOut_2,"residual.sugar")
+chlo_num_outl=outliers(df_CC_WQ_Vinos_woOut_2,"chlorides")
+T_sd_num_outl=outliers(df_CC_WQ_Vinos_woOut_2,"total.sulfur.dioxide")
+dens_num_outl=outliers(df_CC_WQ_Vinos_woOut_2,"density")
+pH_num_outl=outliers(df_CC_WQ_Vinos_woOut_2,"pH")
+sulp_num_outl=outliers(df_CC_WQ_Vinos_woOut_2,"sulphates")
+alcohol_num_outl=outliers(df_CC_WQ_Vinos_woOut_2,"alcohol")
+
+Var_outl = c("fixed.acidity","volatile.acidity","citric.acid","residual.sugar","chlorides","total.sulfur.dioxide","density","pH","sulphates","alcohol")
+Perc_outl = c(aci_num_outl,vol_num_outl,cit_num_outl,res_sug_num_outl,chlo_num_outl,T_sd_num_outl,dens_num_outl,pH_num_outl,sulp_num_outl,alcohol_num_outl)/dim(df_CC_WQ_Vinos_woOut)[1] * 100
+
+data_CC_WQ_Vinos_outliers = data.frame(Variables = Var_outl, Porcentaje_Outliers = Perc_outl)
+data_CC_WQ_Vinos_outliers_sorted = data_CC_WQ_Vinos_outliers %>%
+  arrange(desc(Porcentaje_Outliers))
+
+data_CC_WQ_Vinos_outliers_sorted %>% kbl(caption = "Conjunto ouliers ordenados") %>% kable_minimal()
+
+#Parece que en algunas variables, % de ouliers ha aumentado al eliminar observaciones "buenas" para estas. Además observo que no se elimnan del todo todas las observaciones ouliers en "chlorides" y en "citric.acid", por lo que decido tomar esta última base de datos como definitiva:
+
+df_CC_WQ_Vinos_def = df_CC_WQ_Vinos_woOut_2
+
+# Paso la última variable a factor:
+
+df_CC_WQ_Vinos_def$Tipo = as.factor(df_CC_WQ_Vinos_def$Tipo)
+
+```
+
+<h1 style="font-size:25px;"><b> 6.2.1. CORRELACIÓN CANÓNICA - Preparación de los Datos - "quality" a factor </b></h1>
+
+```{r 6.2.1. CORRELACIÓN CANÓNICA - Preparación de los Datos - "quality" a factor}
+
+df_CC_WQ_Vinos_def$quality  = as.factor(df_CC_WQ_Vinos_def$quality)
+levels(df_CC_WQ_Vinos_def$quality)
+
+#Convertida variable a factor, nivels de 3 a 9.
+
+
+```
+
+<h1 style="font-size:25px;"><b> 6.2.2. y 6.2.3. CORRELACIÓN CANÓNICA - Preparación de los Datos - Agrupación variables </b></h1>
+
+```{r 6.2.2. y 6.2.3. CORRELACIÓN CANÓNICA - Preparación de los Datos - Agrupación variables}
+
+X <- as.matrix(df_CC_WQ_Vinos_def[, c("fixed.acidity","volatile.acidity","citric.acid","residual.sugar","chlorides","total.sulfur.dioxide","density","pH","sulphates","alcohol")])
+Y <- as.matrix(df_CC_WQ_Vinos_def[, c("quality")])
+
+#Para trabajar con la variable Y y poder llevar a cabo la correlación canónica debo pasar esta variabel a "dummy":
+
+df <- as.data.frame(Y)
+dummy_vars <- model.matrix(~ quality - 1, data = df)
+Y <- as.data.frame(dummy_vars)
+
+```
+
+<h1 style="font-size:25px;"><b> 6.3. CORRELACIÓN CANÓNICA - Análisis de Correlación Canónica </b></h1>
+
+```{r 6.3. CORRELACIÓN CANÓNICA (CCA) - Análisis de Correlación Canónica}
+
+# La correlación canónica es una técnica estadística utilizada para analizar las relaciones entre dos conjuntos de variables. Se utiliza para entender la relación lineal entre dos conjuntos de variables multivariadas. Cada conjunto debe tener al menos dos variables.
+
+#Calculo la matriz de correlaciones:
+
+correl <- matcor(X, Y)
+
+correl$Xcor %>% kbl(caption = "Correlación variables físico-químicas") %>% kable_minimal()
+corrplot(correl$Xcor, method = "ellipse", order = "hclust", addrect = 2, addCoef.col = "black")
+
+# De la matriz de correlaciones de la matriz X, hay poco que destacar, solamente, si acaso, la correlacion indirecta entre las variables "density" y "alcohol", con una covarianza de: -0.6948065
+
+correl$Ycor %>% kbl(caption = "Correlación variable calidad") %>% kable_minimal()
+corrplot(correl$Ycor, method = "ellipse", order = "hclust", addrect = 2, addCoef.col = "black")
+
+# De la matriz de correlaciones de la matriz Y, tampoco hay que destacar gran cosa, solamente, si acaso, la correlacion indirecta entre las calidades "5" y "6", con una covarianza de: -0.6048286
+
+img.matcor(correl, type = 2)
+correl$XYcor %>% kbl(caption = "Correlación variable calidad") %>% kable_minimal()
+
+# La covarianza entre las variables "density" y "alcohol" indicada anteriormente puede verse reflejada en el diagrama de arriba (parte azul de la X correlation)
+
+# La covarianza entre las variables "5" y "6" indicada anteriormente puede verse reflejada en el diagrama de arriba (parte azul de la X correlation)
+
+# En los diagrama "Y correlation" y "Cross-correlation" destaca la baja correlación que hay, por lo general, entre todas las calidades.
+
+# Para llevar a cabo la correlación canónica, debo eliminar una de las variables dummy y convertirla en one-hot. De modo que:
+
+Y$quality9 = NULL
+res <- cancor(X, Y)
+
+# Se muestran los resultados de la correlación canónica:
+
+print(res)
+
+# Las primeras cuatro funciones canónicas muestran relaciones significativas entre los conjuntos de variables, con la fuerza de la relación disminuyendo a medida que avanzas a funciones canónicas superiores. Las últimas dos funciones no muestran relaciones significativas. Esto refleja una alta correlación entre ambos conjuntos de datos 
+
+# El ejercicio requiere de las correlaciones canónicas. Estas tienen un significado importante en términos de la relación entre dos conjuntos de variables, es decir, las correlaciones entre las combinaciones lineales óptimas de dos conjuntos de variables.
+
+# Las correlaciones canónicas cuantifican cuánto de la variabilidad en un conjunto de variables puede ser explicado por la variabilidad en el otro conjunto.
+
+# La CCA puede ayudar a reducir la dimensionalidad de los datos, enfocándose en las combinaciones lineales de variables que maximizan la correlación entre los conjuntos.
+
+# Como se pudo ver en los diagramas, la representación de los datos en un plano no es muy representativa y eso se manifiesta en los valores que toman sobre todo, la primera y segunda Correlación Canónica.
+
+# Paso ahora a anlizar los coeficientes canónicos:
+
+# Los coeficientes canónicos en un análisis de correlación canónica (CCA) son cruciales para entender cómo se forman las variables canónicas a partir de las variables originales de los dos conjuntos.
+
+# Los coeficientes canónicos son los pesos asignados a las variables originales para formar las variables canónicas. 
+
+# Muestro a continuación los coeficientes canónicos:
+
+print(res$coef)
+
+# Quiero averiguar que variables afectan más a la primera variable canónica, puesto que será la que más afecte al modelo, por tanto:
+
+# La variable del conjunto X que más contribuye en la variable canónica primera será la densidad:
+
+Coef_Can_X=matrix(res$xcoef,nrow = 10, ncol = 6, byrow = FALSE)
+row.names(Coef_Can_X)=c("fixed.acidity","volatile.acidity","citric.acid","residual.sugar","chlorides","total.sulfur.dioxide","density","pH","sulphates","alcohol")
+max_coef_index_X <- which.max(abs(Coef_Can_X[, 1]))
+variable_name_X <- rownames(Coef_Can_X)[max_coef_index_X]
+print(variable_name_X)
+
+#Lo mismo aplicado al conjunto de valores Y:
+
+Coef_Can_Y=matrix(res$ycoef,nrow = 6, ncol = 6, byrow = FALSE)
+row.names(Coef_Can_Y)=c("quality3","quality4","quality5","quality6","quality7","quality8")
+max_coef_index_Y <- which.max(abs(Coef_Can_Y[, 1]))
+variable_name_Y <- rownames(Coef_Can_Y)[max_coef_index_Y]
+print(variable_name_Y)
+
+# Parece que la calidad 5 es la que más contribuye en la correlación entre ambos conjuntos
+
+```
+
+<h1 style="font-size:25px;"><b> 6.4. CORRELACIÓN CANÓNICA - Interpretación de Resultados </b></h1>
+
+```{r 6.4. CORRELACIÓN CANÓNICA - Interpretación de Resultado}
+
+# En definitiva las correlaciones son muy altas entre ambos conjuntos de daots, pero no son muy representativas sobre plano bi-dimensional y esto se aprecia en los valores que toman sobre todo, la primera y segunda Correlación Canónica, como se comentó anteriormente. Esto, principalmente quiere decir en el conjunto de datos de Wine Quality que las características físico-químicas del vino afectan en gran parte a la calidad del mismo.
+
+#En línea con lo analizado anteriormente, muestro en orden decreciente las variables del conjunto de datos X que más afectan al conjunto de datos Y
+
+orden <- order(abs(Coef_Can_X[, 1]), decreasing = TRUE)
+variables_ordenadas <- row.names(Coef_Can_X)[orden]
+
+variables_ordenadas %>% kbl(caption = "Orden variables conjunto X") %>% kable_minimal()
+
+```
+
+<h1 style="font-size:25px;"><b> 6.5. CORRELACIÓN CANÓNICA - Gráfico de barras </b></h1>
+
+```{r 6.5. CORRELACIÓN CANÓNICA - Gráfico de barras}
+
+# Respresento en el diagrama de barras las correlaciones canónicas:
+
+res$cor %>% 
+  as.data.frame() %>%
+  rename( correlation = 1) %>%
+  mutate( id = 1:length(res$cor)) %>%
+  ggplot( aes( as.factor(id), correlation)) +
+  geom_col() +
+  labs(
+    x = "Dimensión",
+    y = "Correlación Canónica"
+  ) +
+  theme_bw()
+
+# Como se comentaba anteriormente, solo la dimensión 1 explica más del 50% de la varianza total, y su valor no llega al 60%. Esto quiere decir que en el plano bidimensional, no se puede explicar gran parte de la varianza total.
+
+# Por último quisiera comentar esta tabla, obtenida como resultado de la correlación canónica:
+
+#CanR LR test stat approx F numDF denDF   Pr(> F)    
+#1 0.57233      0.63594   37.593    60 24997 < 2.2e-16 ***
+#2 0.19922      0.94573    5.954    45 21345 < 2.2e-16 ***
+#3 0.07878      0.98482    2.287    32 17600 4.712e-05 ***
+#4 0.07296      0.99097    2.066    21 13706  0.002843 ** 
+#5 0.05132      0.99627    1.488    12  9548  0.120379    
+#6 0.03314      0.99890    1.050     5  4775  0.386224    
+
+# Me centro en la columna Pr(> F) que indica la probabilidad de observar una estadística de prueba al menos tan extrema como la observada, bajo la hipótesis nula de que no hay relación significativa entre los conjuntos de variables dependientes e independientes.
+
+# Los valores extremadamente bajos de Pr(> F) indican una significancia estadística muy alta, lo cual refuerza la evidencia de que los conjuntos de variables están relacionados de manera significativa. No obstante, recalco que los valores de las correlaciones canónicas de la dimensión 1 y 2 no son muy elevados, por lo que en un plano bi-dimensional no serán muy represnetativos.
+
+
+```
+
